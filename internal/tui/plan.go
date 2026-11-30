@@ -135,6 +135,10 @@ func (m *model) globalPlan() plan {
 				continue
 			}
 		}
+		if ok, reason := modules.SupportsCredential(module, m.credentialRuntime()); !ok {
+			result.skipped = append(result.skipped, module.Name()+" ("+reason+")")
+			continue
+		}
 		if reason := m.moduleAvailability(module); reason != "" {
 			result.skipped = append(result.skipped, module.Name()+" (unavailable: "+reason+")")
 			continue
@@ -480,4 +484,13 @@ func (m *model) continuePlan() tea.Cmd {
 		m.status = m.planLine + " | running"
 	}
 	return command
+}
+
+// credentialRuntime tells which kind of credential the session logs in with,
+// without carrying the credential itself.
+func (m *model) credentialRuntime() *modules.Runtime {
+	if m.cfg.Password == "" && m.cfg.NTHash != "" {
+		return &modules.Runtime{NTHash: "set"}
+	}
+	return &modules.Runtime{Password: "set"}
 }

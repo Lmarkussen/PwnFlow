@@ -88,7 +88,10 @@ func (Module) Description() string {
 func (Module) Prerequisites() []string {
 	return []string{"rusthound-ce executable"}
 }
-func (Module) RequiredPrivileges() []string     { return nil }
+func (Module) RequiredPrivileges() []string { return nil }
+func (Module) CredentialKinds() []modules.CredentialKind {
+	return modules.PasswordOrHash
+}
 func (Module) OutputFile() string               { return logFile }
 func (Module) Sensitivity() modules.Sensitivity { return modules.SensitivitySensitive }
 func (Module) ReadOnly() bool                   { return true }
@@ -205,12 +208,13 @@ func commandArgsFor(runtime *modules.Runtime, output string, choice transport) [
 		if username := strings.TrimSpace(runtime.Username); username != "" {
 			args = append(args, "-u", username)
 		}
-		if password := runtime.Password; password != "" {
-			if choice == transportNTLM {
-				args = append(args, "-H", ntHash(password))
-			} else {
-				args = append(args, "-p", password)
-			}
+		switch {
+		case runtime.CredentialKind() == modules.CredentialNTHash:
+			args = append(args, "-H", runtime.NTHash)
+		case runtime.Password != "" && choice == transportNTLM:
+			args = append(args, "-H", ntHash(runtime.Password))
+		case runtime.Password != "":
+			args = append(args, "-p", runtime.Password)
 		}
 	}
 	return append(args, "-o", output)

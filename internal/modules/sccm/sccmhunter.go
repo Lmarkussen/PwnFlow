@@ -79,7 +79,10 @@ func (SCCMHunter) commandArgs(runtime *modules.Runtime, transport []string) []st
 		if username := strings.TrimSpace(runtime.Username); username != "" {
 			args = append(args, "-u", username)
 		}
-		if runtime.Password != "" {
+		switch {
+		case runtime.CredentialKind() == modules.CredentialNTHash:
+			args = append(args, "-hashes", runtime.LMNTHash())
+		case runtime.Password != "":
 			args = append(args, "-p", runtime.Password)
 		}
 		if domain := strings.TrimSpace(runtime.Domain); domain != "" {
@@ -234,7 +237,7 @@ func (m SCCMHunter) Run(ctx context.Context, runtime *modules.Runtime, sink modu
 
 	output := sink
 	transport := m.findTransport(ctx, runtime, program, base, status.Root, output)
-	watcher := modules.WatchFatalOutput(output, modules.FatalOutput{Tool: "SCCMhunter find", Fatal: sccmHunterFatal, Secret: runtime.Password})
+	watcher := modules.WatchFatalOutput(output, modules.FatalOutput{Tool: "SCCMhunter find", Fatal: sccmHunterFatal, Secret: runtime.Secret()})
 	if err := runCommand(ctx, program, append(append([]string(nil), base...), m.commandArgs(runtime, transport)...), runDirectory, home, watcher); err != nil {
 		// A non-zero exit is a discovery failure, which is not the same as a
 		// successful discovery with no results.
@@ -335,3 +338,6 @@ func runCaptured(ctx context.Context, program string, args []string, directory, 
 	command.Env = runEnvironment(home)
 	return command.CombinedOutput()
 }
+
+// CredentialKinds: SCCMhunter find logs in with -p or -hashes.
+func (SCCMHunter) CredentialKinds() []modules.CredentialKind { return modules.PasswordOrHash }

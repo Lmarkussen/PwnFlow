@@ -200,8 +200,8 @@ func (m Module) Check(ctx context.Context, runtime *modules.Runtime) error {
 	if runtime == nil || strings.TrimSpace(runtime.Target) == "" {
 		return fmt.Errorf("runtime target is required")
 	}
-	if strings.TrimSpace(runtime.Username) == "" || strings.TrimSpace(runtime.Password) == "" {
-		return fmt.Errorf("RelayKing authenticates with the operator's credentials; a username and password are required")
+	if strings.TrimSpace(runtime.Username) == "" || strings.TrimSpace(runtime.Secret()) == "" {
+		return fmt.Errorf("RelayKing authenticates with the operator's credentials; a username and a password or NT hash are required")
 	}
 	if m.audit() && strings.TrimSpace(runtime.Domain) == "" {
 		return fmt.Errorf("the domain-wide audit needs the domain and the domain controller address")
@@ -270,7 +270,7 @@ func (m Module) CommandArgs(runtime *modules.Runtime) []string {
 func (m Module) commandArgs(runtime *modules.Runtime, runDirectory string) []string {
 	args := []string{
 		"-u", runtime.Username,
-		"-p", runtime.Password,
+		credentialFlag(runtime), credentialValue(runtime),
 		"-d", runtime.Domain,
 		"--dc-ip", runtime.Target,
 		"-vv",
@@ -295,7 +295,7 @@ func (m Module) commandArgs(runtime *modules.Runtime, runDirectory string) []str
 func (m Module) CommandPreview(runtime *modules.Runtime) string {
 	args := m.CommandArgs(runtime)
 	for index := range args {
-		if index > 0 && args[index-1] == "-p" {
+		if index > 0 && (args[index-1] == "-p" || args[index-1] == "--hashes") {
 			args[index] = redactedValue
 		}
 	}
@@ -349,3 +349,22 @@ func hardenRunDirectory(directory string) error {
 		return os.Chmod(path, 0o600)
 	})
 }
+
+// credentialFlag and credentialValue pass an NT hash as --hashes LM:NT (with
+// an empty LM part), a password as -p.
+func credentialFlag(runtime *modules.Runtime) string {
+	if runtime.CredentialKind() == modules.CredentialNTHash {
+		return "--hashes"
+	}
+	return "-p"
+}
+
+func credentialValue(runtime *modules.Runtime) string {
+	if runtime.CredentialKind() == modules.CredentialNTHash {
+		return runtime.LMNTHash()
+	}
+	return runtime.Password
+}
+
+// CredentialKinds: RelayKing logs in with -p or --hashes.
+func (m Module) CredentialKinds() []modules.CredentialKind { return modules.PasswordOrHash }

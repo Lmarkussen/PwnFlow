@@ -137,6 +137,7 @@ func printFullHelp(w io.Writer) {
 		{"--domain DOMAIN", "Active Directory domain"},
 		{"--username USER", "Authentication username"},
 		{"--password PASSWORD", "Password; avoid exposing credentials in shell history or shared systems"},
+		{"--hash NTHASH", "Log in with the account's NT hash (NT, :NT or LM:NT) instead of a password"},
 	})
 	printCLIOptions(w, theme, width, "TRANSPORT", []cliHelpOption{
 		{"--insecure-skip-verify", "Skip LDAPS/StartTLS certificate verification; use only when the target certificate cannot be validated"},

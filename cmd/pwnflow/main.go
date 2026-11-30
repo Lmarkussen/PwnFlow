@@ -127,6 +127,7 @@ func main() {
 	domain := flag.String("domain", "", "Active Directory domain")
 	username := flag.String("username", "", "username")
 	passwordFlag := flag.String("password", "", "password (avoid on shared systems)")
+	hashFlag := flag.String("hash", "", "log in with the account's NT hash instead of a password (NT, :NT or LM:NT); not combined with --password")
 	insecureSkipVerify := flag.Bool("insecure-skip-verify", false, "skip LDAPS/StartTLS certificate verification (only when the target certificate cannot be validated)")
 	flushDB := flag.Bool("flushdb", false, "Clear previous database assessment records before starting; preserve raw evidence")
 	resetFindings := flag.Bool("reset-findings", false, "remove derived Findings history for this assessment; original artifacts remain")
@@ -201,8 +202,22 @@ func main() {
 		os.Exit(2)
 	}
 	passwordValue := *passwordFlag
-	passwordProvided := false
-	flag.Visit(func(f *flag.Flag) { passwordProvided = passwordProvided || f.Name == "password" })
+	passwordProvided, hashProvided := false, false
+	flag.Visit(func(f *flag.Flag) {
+		passwordProvided = passwordProvided || f.Name == "password"
+		hashProvided = hashProvided || f.Name == "hash"
+	})
+	if passwordProvided && hashProvided {
+		fail(errors.New("--password and --hash cannot be combined; give one credential"))
+	}
+	ntHash := ""
+	if hashProvided {
+		parsed, err := config.ParseNTHash(*hashFlag)
+		if err != nil {
+			fail(fmt.Errorf("--hash: %w", err))
+		}
+		ntHash = parsed
+	}
 	if *flushDB && (*resetFindings || *reanalyzeLatest) {
 		fail(errors.New("--flushdb cannot be combined with --reset-findings or --reanalyze-latest"))
 	}
@@ -268,7 +283,7 @@ func main() {
 			}
 		}
 	}
-	if !passwordProvided {
+	if !passwordProvided && !hashProvided {
 		if !term.IsTerminal(int(os.Stdin.Fd())) {
 			fmt.Fprintln(os.Stderr, "password input requires an interactive terminal")
 			os.Exit(2)
@@ -283,7 +298,7 @@ func main() {
 			fail(err)
 		}
 	}
-	if passwordValue == "" {
+	if passwordValue == "" && ntHash == "" {
 		fail(errors.New("password cannot be empty"))
 	}
 	moduleOptions, err := config.ParseModuleOptions(moduleOptionsFlag)
@@ -299,6 +314,7 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
+	cfg.NTHash = ntHash
 	cfg.InsecureSkipVerify = *insecureSkipVerify
 	cfg.ModuleOptions = moduleOptions
 	if *reanalyzeLatest {

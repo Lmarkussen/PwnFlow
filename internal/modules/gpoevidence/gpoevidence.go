@@ -430,7 +430,7 @@ func collectSYSVOL(ctx context.Context, runtime *modules.Runtime, root string, g
 		}
 		operationCtx, cancel := context.WithTimeout(ctx, perGPOTimeout)
 		command := fmt.Sprintf("cd %s; recurse; prompt OFF; mget *", remotePath)
-		cmd := exec.CommandContext(operationCtx, "smbclient", "//"+runtime.Target+"/SYSVOL", "-A", authPath, "-c", command)
+		cmd := exec.CommandContext(operationCtx, "smbclient", smbAuthArgs(runtime, "//"+runtime.Target+"/SYSVOL", "-A", authPath, "-c", command)...)
 		cmd.Dir = tempRoot
 		output, runErr := cmd.CombinedOutput()
 		summary.RetrievalAttempted, summary.SourcePath = true, remotePath
@@ -555,7 +555,7 @@ func writeAuthFile(runtime *modules.Runtime) (string, error) {
 		os.Remove(path)
 		return "", err
 	}
-	_, err = fmt.Fprintf(file, "username = %s\npassword = %s\ndomain = %s\n", runtime.Username, runtime.Password, runtime.Domain)
+	_, err = fmt.Fprintf(file, "username = %s\npassword = %s\ndomain = %s\n", runtime.Username, runtime.Secret(), runtime.Domain)
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	}
@@ -726,7 +726,7 @@ func domainDN(domain string) string {
 	return strings.Join(out, ",")
 }
 func ldapConfig(runtime *modules.Runtime) config.Config {
-	return config.Config{Target: runtime.Target, Domain: runtime.Domain, Username: runtime.Username, Password: runtime.Password}
+	return config.Config{Target: runtime.Target, Domain: runtime.Domain, Username: runtime.Username, Password: runtime.Password, NTHash: runtime.NTHash}
 }
 func writeJSON(path string, value any) error {
 	data, err := json.MarshalIndent(value, "", "  ")
@@ -791,4 +791,21 @@ func hashBytes(data []byte) (string, int64) {
 }
 func copyBounded(ctx context.Context, dst io.Writer, src io.Reader, limit int64) (int64, error) {
 	return io.Copy(dst, io.LimitReader(src, limit+1))
+}
+
+// smbAuthArgs completes an smbclient call that reads its credential from the
+// auth file: with an NT hash the file's password line holds the hash.
+func smbAuthArgs(runtime *modules.Runtime, args ...string) []string {
+	if runtime.CredentialKind() == modules.CredentialNTHash {
+		return append(args, "--pw-nt-hash")
+	}
+	return args
+}
+
+// CredentialKinds: the LDAP reads and smbclient accept a password or NT hash.
+func (Module) CredentialKinds() []modules.CredentialKind { return modules.PasswordOrHash }
+
+// CredentialKinds: as Module.
+func (RegistryPoliciesModule) CredentialKinds() []modules.CredentialKind {
+	return modules.PasswordOrHash
 }

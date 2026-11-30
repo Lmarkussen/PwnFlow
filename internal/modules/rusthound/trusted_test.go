@@ -191,3 +191,21 @@ func TestTrustedDomainListIsNotARustHoundExport(t *testing.T) {
 		t.Fatalf("%s would be read as a RustHound-CE export", trusteddomains.FileName)
 	}
 }
+
+func TestRustHoundHashLoginUsesNTLMWithTheGivenHash(t *testing.T) {
+	runtime := authorizedRuntime()
+	runtime.Password, runtime.NTHash = "", "31d6cfe0d16ae931b73c59d7e0c089c0"
+	var output bytes.Buffer
+	choice, err := chooseTransport(context.Background(), runtime, "unused", &output)
+	if err != nil || choice != transportNTLM {
+		t.Fatalf("choice=%v err=%v", choice, err)
+	}
+	args := commandArgsFor(runtime, "out", choice)
+	if !containsPair(args, "-H", "31d6cfe0d16ae931b73c59d7e0c089c0") || strings.Contains(strings.Join(args, " "), "-p ") {
+		t.Fatalf("args %v", args)
+	}
+	trusted := trustedRuntime(runtime, "PARTNER.TEST", "203.0.113.7")
+	if trusted.NTHash != "31d6cfe0d16ae931b73c59d7e0c089c0" || !containsPair(commandArgsFor(trusted, "out", transportNTLM), "-H", "31d6cfe0d16ae931b73c59d7e0c089c0") {
+		t.Fatalf("trusted collection lost the hash: %+v", trusted)
+	}
+}

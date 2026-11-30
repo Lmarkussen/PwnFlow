@@ -141,7 +141,7 @@ func Run(ctx context.Context, cfg config.Config, options ldaptransport.Options) 
 	connector := ldaptransport.Connector{Binder: ldaptransport.SystemBinder{}, Options: options}
 	session, err := connector.Connect(ctx, cfg)
 	if err != nil {
-		return Result{}, classifyBindFailureWithContext(err, options.InsecureSkipVerify, cfg.Target, cfg.Domain, cfg.Password)
+		return Result{}, classifyBindFailureWithContext(err, options.InsecureSkipVerify, cfg.Target, cfg.Domain, cfg.Secret())
 	}
 	return Result{Transport: session.Transport, Endpoint: session.Endpoint, Insecure: session.Insecure, Identity: session.Identity}, nil
 }
