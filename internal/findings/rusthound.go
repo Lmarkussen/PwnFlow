@@ -234,6 +234,7 @@ func AnalyzeRustHound(ctx context.Context, inputPath string, assessmentID, execu
 	privileged := privilegedMembership(objects)
 	findings = append(findings, shadowAdminFindings(objects, aces, privileged, assessmentID, executionID, now)...)
 	findings = append(findings, gpoControlFindings(objects, aces, privileged, assessmentID, executionID, now)...)
+	findings = append(findings, lateralControlFindings(objects, aces, privileged, assessmentID, executionID, now)...)
 	findings = append(findings, delegationRiskFindings(objects, assessmentID, executionID, now)...)
 	for _, ace := range aces {
 		if err := ctx.Err(); err != nil {

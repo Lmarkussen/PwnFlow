@@ -72,9 +72,10 @@ const (
 const AutomaticServiceArtifactKey = automaticServiceArtifactKey
 
 // automaticPorts are the TCP ports a Default Enumeration scan checks on each
-// AD host: FTP and SMB for the anonymous FTP probe and spider_plus, and the
-// services the network service exposure probe asks for.
-const automaticPorts = "21,23,445,3389,6379,9200,27017"
+// AD host: FTP and SMB for the anonymous FTP probe and spider_plus, SQL Server
+// for the MSSQL enumeration, and the services the network service exposure
+// probe asks for.
+const automaticPorts = "21,23,445,1433,3389,6379,9200,27017"
 
 // options are the upstream options this package relies on. They are matched
 // against the installed checkout's own help output, so a revision that renames or
@@ -597,7 +598,8 @@ func (m Module) Run(ctx context.Context, runtime *modules.Runtime, sink modules.
 			scope := strings.Join(addresses, ",")
 			smb, _ := OpenPortEndpoints(artifact, scope, 445)
 			ftp, _ := OpenPortEndpoints(artifact, scope, 21)
-			fmt.Fprintf(sink, "[i] AD-host service validation: %d scoped hosts; TCP %s; %d SMB endpoints, %d FTP endpoints\n", len(addresses), automaticPorts, len(smb), len(ftp))
+			mssql, _ := OpenPortEndpoints(artifact, scope, 1433)
+			fmt.Fprintf(sink, "[i] AD-host service validation: %d scoped hosts; TCP %s; %d SMB endpoints, %d FTP endpoints, %d MSSQL endpoints\n", len(addresses), automaticPorts, len(smb), len(ftp), len(mssql))
 		} else {
 			runtime.BatchArtifacts[m.ID()] = artifact
 		}

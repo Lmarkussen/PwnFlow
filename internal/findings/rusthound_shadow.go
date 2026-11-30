@@ -25,27 +25,7 @@ var tier0ControlRights = map[string]bool{
 // stamped onto every protected account). Such a principal is an
 // administrator in effect without appearing in any admin group.
 func shadowAdminFindings(objects map[string]collectedObject, aces []collectedACE, privileged map[string][]string, assessmentID, executionID int64, now time.Time) []storage.FindingInput {
-	privilegedGroupRIDs := map[string]bool{"512": true, "516": true, "518": true, "519": true, "521": true, "544": true, "548": true, "549": true, "551": true}
-	tier0Reason := func(object collectedObject) string {
-		rid := object.ID[strings.LastIndexByte(object.ID, '-')+1:]
-		switch {
-		case strings.EqualFold(object.Type, "domains"):
-			return "domain object"
-		case strings.EqualFold(object.Type, "groups") && privilegedGroupRIDs[rid]:
-			return "privileged group"
-		case strings.EqualFold(object.Type, "groups") && len(privileged[object.ID]) > 0:
-			return "group nested in a privileged group"
-		case strings.EqualFold(object.Type, "containers") && strings.HasPrefix(strings.ToUpper(object.Name), "ADMINSDHOLDER@"):
-			return "AdminSDHolder"
-		case strings.EqualFold(object.Type, "computers"):
-			if isDC, _ := rawBoolValue(object.Properties, "isdc"); isDC {
-				return "domain controller"
-			}
-		case strings.EqualFold(object.Type, "users") && len(privileged[object.ID]) > 0:
-			return "privileged account"
-		}
-		return ""
-	}
+	tier0Reason := func(object collectedObject) string { return tier0ObjectReason(object, privileged) }
 	type grant struct {
 		principal, principalID, right, target, targetReason, inheritance string
 	}
@@ -132,6 +112,31 @@ func shadowAdminFindings(objects map[string]collectedObject, aces []collectedACE
 		})
 	}
 	return result
+}
+
+// tier0PrivilegedGroupRIDs are the groups whose control is control of the domain.
+var tier0PrivilegedGroupRIDs = map[string]bool{"512": true, "516": true, "518": true, "519": true, "521": true, "544": true, "548": true, "549": true, "551": true}
+
+// tier0ObjectReason names why an object is Tier 0, or "" when it is not.
+func tier0ObjectReason(object collectedObject, privileged map[string][]string) string {
+	rid := object.ID[strings.LastIndexByte(object.ID, '-')+1:]
+	switch {
+	case strings.EqualFold(object.Type, "domains"):
+		return "domain object"
+	case strings.EqualFold(object.Type, "groups") && tier0PrivilegedGroupRIDs[rid]:
+		return "privileged group"
+	case strings.EqualFold(object.Type, "groups") && len(privileged[object.ID]) > 0:
+		return "group nested in a privileged group"
+	case strings.EqualFold(object.Type, "containers") && strings.HasPrefix(strings.ToUpper(object.Name), "ADMINSDHOLDER@"):
+		return "AdminSDHolder"
+	case strings.EqualFold(object.Type, "computers"):
+		if isDC, _ := rawBoolValue(object.Properties, "isdc"); isDC {
+			return "domain controller"
+		}
+	case strings.EqualFold(object.Type, "users") && len(privileged[object.ID]) > 0:
+		return "privileged account"
+	}
+	return ""
 }
 
 // builtinNonPrincipal names SIDs that appear in ACLs but are not principals

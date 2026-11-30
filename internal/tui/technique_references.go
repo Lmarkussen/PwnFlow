@@ -82,6 +82,13 @@ var (
 	mitreSpraying      = techniqueLink{"MITRE ATT&CK T1110.003 — Password Spraying", "https://attack.mitre.org/techniques/T1110/003/"}
 	mitreAccountDisc   = techniqueLink{"MITRE ATT&CK T1087.002 — Domain Account Discovery", "https://attack.mitre.org/techniques/T1087/002/"}
 	mitreDCSync        = techniqueLink{"MITRE ATT&CK T1003.006 — DCSync", "https://attack.mitre.org/techniques/T1003/006/"}
+	htMSSQL            = techniqueLink{"HackTricks — Pentesting MSSQL", "https://book.hacktricks.wiki/en/network-services-pentesting/pentesting-mssql-microsoft-sql-server/index.html"}
+	htMSSQLAD          = techniqueLink{"HackTricks — MSSQL AD abuse (links, impersonation)", "https://book.hacktricks.wiki/en/windows-hardening/active-directory-methodology/abusing-ad-mssql.html"}
+	thrMSSQL           = techniqueLink{"The Hacker Recipes — MSSQL", "https://www.thehacker.recipes/infra/protocols/mssql"}
+	toolMSSqlPwner     = techniqueLink{"MSSqlPwner", "https://github.com/ScorpionesLabs/MSSqlPwner"}
+	toolPowerUpSQL     = techniqueLink{"PowerUpSQL", "https://github.com/NetSPI/PowerUpSQL"}
+	mitreValidAccounts = techniqueLink{"MITRE ATT&CK T1078 — Valid Accounts", "https://attack.mitre.org/techniques/T1078/"}
+	mitreRemoteSvc     = techniqueLink{"MITRE ATT&CK T1210 — Exploitation of Remote Services", "https://attack.mitre.org/techniques/T1210/"}
 	mitreLSASS         = techniqueLink{"MITRE ATT&CK T1003.001 — LSASS Memory", "https://attack.mitre.org/techniques/T1003/001/"}
 )
 
@@ -128,6 +135,10 @@ var additionalTechniqueLinks = map[string][]techniqueLink{
 	"ntlm_policy_lm_compatibility_weak":         {thrNTLMCapture, toolResponder, toolNTLMv1Multi, mitreRelay},
 	"ntlm_policy_lm_hash_stored":                {thrNTLMCapture, toolResponder},
 	"ntlm_policy_wdigest_enabled":               {thrLSASS, toolMimikatz, mitreLSASS},
+	// SQL Server.
+	"mssql_impersonation_grant": {htMSSQLAD, thrMSSQL, toolMSSqlPwner, toolPowerUpSQL, mitreValidAccounts},
+	"mssql_linked_server":       {htMSSQLAD, thrMSSQL, toolMSSqlPwner, toolPowerUpSQL, mitreRemoteSvc},
+	"mssql_broad_group_login":   {htMSSQL, thrMSSQL, toolMSSqlPwner, mitreValidAccounts},
 	// Credentials and secrets.
 	"ad_account_laps_password_readers":        {thrReadLAPS, toolPyLAPS},
 	"ad_account_gmsa_password_readers":        {thrReadGMSA, toolGMSADumper},

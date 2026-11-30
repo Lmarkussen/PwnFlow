@@ -185,7 +185,7 @@ func netExecArtifactForExecution(moduleName, outputPath string) string {
 		return DiscoverArtifact("NetExec (nxc)", outputPath)
 	case strings.HasSuffix(path, "smb_spooler.txt"), strings.HasSuffix(path, "smb_webdav.txt"):
 		return DiscoverArtifact("NetExec (nxc)", outputPath)
-	case isNetExecSessionArtifact(path):
+	case isNetExecSessionArtifact(path), isNetExecMSSQLArtifact(path):
 		return DiscoverArtifact("NetExec (nxc)", outputPath)
 	case strings.HasSuffix(path, "smb_server_info.txt"), strings.HasSuffix(path, "smb_null_session.txt"):
 		// The SMB host banner carries the null-session, guest and SMBv1 state.
@@ -387,6 +387,8 @@ func (m *Manager) analyze(queued queuedJob) {
 			parserInputs, err = AnalyzeNetExecKerberos(m.ctx, job.ArtifactPath, job.AssessmentID, job.ExecutionID, job.ObservedAt)
 		} else if strings.HasSuffix(lowerPath, "smb_spooler.txt") || strings.HasSuffix(lowerPath, "smb_webdav.txt") {
 			parserInputs, err = AnalyzeNetExecCoercion(m.ctx, job.ArtifactPath, job.AssessmentID, job.ExecutionID, job.ObservedAt)
+		} else if isNetExecMSSQLArtifact(job.ArtifactPath) {
+			parserInputs, err = AnalyzeNetExecMSSQL(m.ctx, job.ArtifactPath, job.AssessmentID, job.ExecutionID, job.ObservedAt)
 		} else if strings.HasSuffix(lowerPath, "smb_null_session.txt") {
 			parserInputs, err = AnalyzeNetExecNullSession(m.ctx, job.ArtifactPath, job.AssessmentID, job.ExecutionID, job.ObservedAt)
 		} else if isNetExecSessionArtifact(job.ArtifactPath) {

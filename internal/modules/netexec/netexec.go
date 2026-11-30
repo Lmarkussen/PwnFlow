@@ -31,6 +31,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -428,7 +429,12 @@ func (m Module) DetailLines(runtime *modules.Runtime) []string {
 			"Approval: required once per assessment; metadata only, no downloads",
 		)
 	}
-	if m.definition.FanOutValue {
+	if m.definition.FanOutValue && m.Protocol() == modules.ProtocolMSSQL {
+		lines = append(lines,
+			"Targeting: every current-batch NetworkHound TCP/1433 endpoint in one NetExec call; skipped when none are known",
+			"Manual override: MSSQL_ENDPOINTS (optional, exact in-scope hosts)",
+		)
+	} else if m.definition.FanOutValue {
 		lines = append(lines,
 			"Targeting: every current-batch NetworkHound TCP/445 endpoint in one NetExec call; the domain controller when none are known",
 			"Manual override: SMB_ENDPOINTS (optional, exact in-scope hosts)",
@@ -651,6 +657,13 @@ func (m Module) Run(ctx context.Context, runtime *modules.Runtime, sink modules.
 	if m.ID() == "smb-spider-plus" {
 		return m.runSpiderPlus(ctx, runtime, sink)
 	}
+	if m.definition.FanOutValue && m.Protocol() == modules.ProtocolMSSQL {
+		targets, err := m.spiderTargets(runtime)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(sink, "[i] SQL Server endpoints: %s\n", strings.Join(targets, ", "))
+	}
 	ldaps := true
 	if m.Protocol() == modules.ProtocolLDAP && runtime != nil {
 		status := ldaptransport.ProbeLDAPS(ctx, runtime.Target, runtime.LDAPOptions)
@@ -812,23 +825,44 @@ func (m Module) runSpiderTarget(ctx context.Context, runtime *modules.Runtime, s
 	return process.Wait(ctx, command)
 }
 
+// fanOutService is the service a fan-out registration targets: SQL Server on
+// TCP/1433 for MSSQL registrations, SMB on TCP/445 for everything else.
+type fanOutService struct {
+	port   int
+	option string
+	label  string
+}
+
+func (m Module) fanOutService() fanOutService {
+	if m.Protocol() == modules.ProtocolMSSQL {
+		return fanOutService{port: 1433, option: "MSSQL_ENDPOINTS", label: "MSSQL"}
+	}
+	return fanOutService{port: 445, option: "SMB_ENDPOINTS", label: "SMB"}
+}
+
 func (m Module) spiderTargets(runtime *modules.Runtime) ([]string, error) {
+	return m.discoveredEndpoints(runtime, m.fanOutService())
+}
+
+// discoveredEndpoints returns the hosts the current batch's NetworkHound scan
+// confirmed with the service's port open, or the operator's exact override.
+func (m Module) discoveredEndpoints(runtime *modules.Runtime, service fanOutService) ([]string, error) {
 	if runtime == nil {
 		return nil, fmt.Errorf("runtime is required")
 	}
 	scope, _ := runtime.ModuleOption("networkhound-scope-validation", "NETWORKS")
-	if override, ok := m.optionValue(runtime, "SMB_ENDPOINTS"); ok {
+	if override, ok := m.optionValue(runtime, service.option); ok {
 		if strings.TrimSpace(scope) != "" {
 			if err := networkhound.ValidateScope(scope); err != nil {
-				return nil, modules.SkipError{Reason: "NetworkHound SMB discovery unavailable: approved scope is missing or invalid"}
+				return nil, modules.SkipError{Reason: fmt.Sprintf("NetworkHound %s discovery unavailable: approved scope is missing or invalid", service.label)}
 			}
 		}
-		targets, err := parseSMBTargets(override, scope)
+		targets, err := parseEndpointTargets(override, scope, service)
 		if err != nil {
 			return nil, err
 		}
 		if len(targets) == 0 {
-			return nil, modules.SkipError{Reason: "No authorized SMB endpoints were selected"}
+			return nil, modules.SkipError{Reason: fmt.Sprintf("No authorized %s endpoints were selected", service.label)}
 		}
 		return targets, nil
 	}
@@ -841,11 +875,11 @@ func (m Module) spiderTargets(runtime *modules.Runtime) ([]string, error) {
 		}
 		addresses, err := networkhound.TopologyHostAddresses(topology)
 		if err != nil || len(addresses) == 0 {
-			return nil, modules.SkipError{Reason: "NetworkHound SMB discovery unavailable: current topology scope is missing or invalid"}
+			return nil, modules.SkipError{Reason: fmt.Sprintf("NetworkHound %s discovery unavailable: current topology scope is missing or invalid", service.label)}
 		}
 		scope = strings.Join(addresses, ",")
 	} else if err := networkhound.ValidateScope(scope); err != nil {
-		return nil, modules.SkipError{Reason: "NetworkHound SMB discovery unavailable: approved scope is missing or invalid"}
+		return nil, modules.SkipError{Reason: fmt.Sprintf("NetworkHound %s discovery unavailable: approved scope is missing or invalid", service.label)}
 	}
 	artifact := ""
 	if runtime.BatchArtifacts != nil {
@@ -855,17 +889,17 @@ func (m Module) spiderTargets(runtime *modules.Runtime) ([]string, error) {
 		if runtime.AutomaticBatch {
 			return nil, modules.SkipError{Reason: "SKIPPED — NetworkHound current-batch service artifact is missing"}
 		}
-		return nil, modules.SkipError{Reason: "SKIPPED — NetworkHound SMB discovery unavailable"}
+		return nil, modules.SkipError{Reason: fmt.Sprintf("SKIPPED — NetworkHound %s discovery unavailable", service.label)}
 	}
-	targets, err := networkhound.OpenSMBEndpoints(artifact, scope)
+	targets, err := networkhound.OpenPortEndpoints(artifact, scope, service.port)
 	if err != nil {
-		return nil, modules.SkipError{Reason: "SKIPPED — NetworkHound SMB discovery unavailable: " + err.Error()}
+		return nil, modules.SkipError{Reason: fmt.Sprintf("SKIPPED — NetworkHound %s discovery unavailable: %s", service.label, err.Error())}
 	}
 	if len(targets) == 0 {
 		if runtime.AutomaticBatch {
-			return nil, modules.SkipError{Reason: "SKIPPED — No confirmed TCP/445 endpoints in current batch"}
+			return nil, modules.SkipError{Reason: fmt.Sprintf("SKIPPED — No confirmed TCP/%d endpoints in current batch", service.port)}
 		}
-		return nil, modules.SkipError{Reason: "SKIPPED — No open SMB endpoints found"}
+		return nil, modules.SkipError{Reason: fmt.Sprintf("SKIPPED — No open %s endpoints found", service.label)}
 	}
 	for index := range targets {
 		targets[index] = endpointHost(targets[index])
@@ -873,14 +907,17 @@ func (m Module) spiderTargets(runtime *modules.Runtime) ([]string, error) {
 	return targets, nil
 }
 
-// endpointTargets is the target list of a fan-out registration: the SMB
-// endpoints spider_plus would inspect, with the domain controller added, or
-// only the domain controller when no endpoint list is available, so a manual
-// run without a NetworkHound scope behaves like any other registration.
+// endpointTargets is the target list of a fan-out registration. SMB falls back
+// to the domain controller, which always serves SMB; SQL Server has no such
+// default host, so an MSSQL run without discovered endpoints is skipped in Run
+// and the preview shows the configured target.
 func (m Module) endpointTargets(runtime *modules.Runtime) []string {
 	targets, err := m.spiderTargets(runtime)
 	if err != nil || len(targets) == 0 {
 		return []string{runtime.Target}
+	}
+	if m.Protocol() == modules.ProtocolMSSQL {
+		return targets
 	}
 	for _, target := range targets {
 		if strings.EqualFold(target, runtime.Target) {
@@ -891,6 +928,11 @@ func (m Module) endpointTargets(runtime *modules.Runtime) []string {
 }
 
 func parseSMBTargets(value, scope string) ([]string, error) {
+	return parseEndpointTargets(value, scope, fanOutService{port: 445, option: "SMB_ENDPOINTS", label: "SMB"})
+}
+
+func parseEndpointTargets(value, scope string, service fanOutService) ([]string, error) {
+	wantedPort := strconv.Itoa(service.port)
 	seen := make(map[string]bool)
 	var targets []string
 	for _, raw := range strings.Split(value, ",") {
@@ -899,14 +941,14 @@ func parseSMBTargets(value, scope string) ([]string, error) {
 			continue
 		}
 		host, port := endpointParts(raw)
-		if port != "" && port != "445" {
-			return nil, fmt.Errorf("SMB endpoint %q is not TCP/445", raw)
+		if port != "" && port != wantedPort {
+			return nil, fmt.Errorf("%s endpoint %q is not TCP/%s", service.label, raw, wantedPort)
 		}
 		if net.ParseIP(host) == nil {
-			return nil, fmt.Errorf("SMB endpoint %q is not an IP address", raw)
+			return nil, fmt.Errorf("%s endpoint %q is not an IP address", service.label, raw)
 		}
 		if scope != "" && !networkhound.AddressInScope(host, scope) {
-			return nil, fmt.Errorf("SMB endpoint %q is outside the approved NetworkHound scope", raw)
+			return nil, fmt.Errorf("%s endpoint %q is outside the approved NetworkHound scope", service.label, raw)
 		}
 		if !seen[host] {
 			seen[host] = true

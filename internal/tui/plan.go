@@ -89,6 +89,10 @@ var defaultEnumerationModuleIDs = []string{
 	// Authentication-coercion surface on the domain controller: whether the
 	// Print Spooler and WebClient services answer. Read-only checks.
 	"smb-spooler", "smb-webdav",
+	// What the assessment login reaches on every SQL Server the NetworkHound
+	// scan found: databases, logins, linked servers and impersonation grants.
+	// Read-only queries; skipped when no host answers on TCP/1433.
+	"mssql-databases", "mssql-enum-logins", "mssql-enum-links", "mssql-enum-impersonate",
 }
 
 // globalPlan builds the deliberate Default Enumeration plan for the primary shortcut. Missing

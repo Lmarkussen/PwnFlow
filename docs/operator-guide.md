@@ -172,7 +172,10 @@ Kerberos material, password attributes) and the selected SMB checks
 NetworkHound confirmed, which also shows where the credentials are local
 administrator; GPP/AWS/user
 attributes, an SMB null-session check that sends no credentials, and whether the
-Print Spooler and WebClient services answer on the domain controller), one
+Print Spooler and WebClient services answer on the domain controller), the
+MSSQL enumeration (databases, logins, linked servers and impersonation grants
+on every SQL Server NetworkHound confirmed on TCP/1433; skipped when none
+answers; `MSSQL_ENDPOINTS` names exact hosts for a manual run), one
 unfiltered Certipy AD CS discovery, RustHound-CE, the GPO registry settings read
 (each GPO's Registry.pol and preference Registry.xml for LLMNR, NetBIOS, mDNS,
 IPv6 and WSUS), the AD Directory Settings read
@@ -194,7 +197,7 @@ gated; declined items are recorded and the eligible remainder continues.
 Masscan is deliberately excluded from this profile. Run it manually with
 `Enter` after entering and approving its target and port inputs.
 
-The protected profile contains exactly 44 modules. Its order is defined
+The protected profile contains exactly 50 modules. Its order is defined
 explicitly in `internal/tui/plan.go`; GhostSPN (`ghostspn-audit`) immediately
 follows Kerberoasting. This count and ordering are part of the assessment
 workflow contract, not a documentation-only list.
