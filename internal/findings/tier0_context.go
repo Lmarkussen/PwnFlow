@@ -158,7 +158,7 @@ func AnalyzeTier0Context(ctx context.Context, inputPath string, inventory ACLInv
 				continue
 			}
 			objects[groupIdentity(object.ID)] = object
-			if kind == "domains" && result.DomainID == "" {
+			if kind == "domains" && result.DomainID == "" && !uncollectedDomain(rawProperties(raw)) {
 				result.DomainID = object.ID
 				result.Domain = object.Name
 			}
@@ -295,10 +295,13 @@ func isTier0Controller(raw json.RawMessage, object groupObject) bool {
 	return strings.EqualFold(rawPropertyString(raw, "isdc"), "true") || strings.Contains(strings.ToLower(rawPropertyString(raw, "distinguishedname")), "ou=domain controllers") || strings.Contains(strings.ToLower(object.Name), "dc.") && strings.EqualFold(object.Type, "computer")
 }
 func rawPropertyString(raw json.RawMessage, key string) string {
+	return rawString(rawProperties(raw), key)
+}
+
+func rawProperties(raw json.RawMessage) map[string]json.RawMessage {
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &fields)
-	props := rawObject(fields, "Properties")
-	return rawString(props, key)
+	return rawObject(fields, "Properties")
 }
 func objectDN(objects map[string]groupObject, id string) string { return objects[groupIdentity(id)].DN }
 func isControllerTarget(relation ACLInventoryRelationship, controllers []Tier0Controller) bool {

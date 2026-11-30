@@ -311,3 +311,36 @@ func TestHygieneFindingKeysAreStableAcrossRuns(t *testing.T) {
 		t.Fatal("grouped Finding key must not change when membership changes, so reruns update the same row")
 	}
 }
+
+// RustHound-CE exports a trusted domain it never collected ("collected": false)
+// with placeholder values: no trusts, lockout threshold 0, pwdProperties 0. None
+// of that is an observation of the trusted domain, so it produces no Finding,
+// while the collected domain's trust to it still does.
+func TestHygieneIgnoresUncollectedTrustedDomain(t *testing.T) {
+	collected := map[string]any{
+		"ObjectIdentifier": hygieneDomainSID,
+		"Properties":       map[string]any{"name": "CORP.EXAMPLE", "domain": "CORP.EXAMPLE", "collected": true, "lockoutthreshold": 5, "pwdproperties": 1},
+		"Trusts": []any{
+			map[string]any{"TargetDomainName": "PARTNER.EXAMPLE", "TargetDomainSid": "S-1-5-21-7-7-7", "TrustDirection": "Bidirectional", "TrustType": "Forest", "IsTransitive": true, "TrustAttributes": trustForestTransitive},
+		},
+		"Aces": []any{},
+	}
+	stub := map[string]any{
+		"ObjectIdentifier": "S-1-5-21-7-7-7",
+		"Properties":       map[string]any{"name": "PARTNER.EXAMPLE", "domain": "PARTNER.EXAMPLE", "collected": false, "lockoutthreshold": 0, "pwdproperties": 0, "functionallevel": "2008"},
+		"Trusts":           []any{},
+		"Aces":             []any{},
+	}
+	inputs := analyzeHygiene(t, writeHygieneCollection(t, nil, nil, nil, []map[string]any{collected, stub}))
+	for _, input := range inputs {
+		if input.AffectedObjectID == "S-1-5-21-7-7-7" || strings.Contains(input.Title, "(PARTNER.EXAMPLE)") {
+			t.Fatalf("uncollected trusted domain produced %s: %s", input.FindingType, input.Title)
+		}
+	}
+	if got := findingsOfType(inputs, "ad_trust_observed"); len(got) != 1 || got[0].RelatedObject != "PARTNER.EXAMPLE" {
+		t.Fatalf("trust from the collected domain lost: %+v", got)
+	}
+	if got := findingsOfType(inputs, "ad_trust_none_observed"); len(got) != 0 {
+		t.Fatalf("contradictory 'no trusts' finding: %+v", got)
+	}
+}

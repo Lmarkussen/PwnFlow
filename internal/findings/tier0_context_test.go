@@ -87,3 +87,24 @@ func TestTier0GroupPolicyDoesNotUseDisplayName(t *testing.T) {
 		t.Fatal("display name was incorrectly treated as authoritative")
 	}
 }
+
+// A trusted domain RustHound-CE did not collect may be listed first; it must
+// never become the assessed domain of the Tier 0 context.
+func TestTier0ContextIgnoresUncollectedTrustedDomain(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "results", "corp.example", "Enumeration", "RustHoundCE", "artifacts", "snapshot-1")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	domainSID := "S-1-5-21-1-2-3"
+	writeRustHoundFixture(t, filepath.Join(root, "domains.json"), "domains", []map[string]any{
+		{"ObjectIdentifier": "S-1-5-21-7-7-7", "Properties": map[string]any{"name": "PARTNER.EXAMPLE", "domain": "PARTNER.EXAMPLE", "collected": false}},
+		{"ObjectIdentifier": domainSID, "Properties": map[string]any{"name": "CORP.EXAMPLE", "domain": "CORP.EXAMPLE", "domainsid": domainSID, "collected": true}},
+	})
+	report, _, err := AnalyzeTier0Context(context.Background(), root, ACLInventoryReport{}, ProtectedAccountsReport{}, 1, 1, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.DomainID != domainSID || report.Domain != "CORP.EXAMPLE" {
+		t.Fatalf("assessed domain = %q %q", report.DomainID, report.Domain)
+	}
+}
