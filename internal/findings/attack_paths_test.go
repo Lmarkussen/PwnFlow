@@ -165,3 +165,55 @@ func TestDomainsAgree(t *testing.T) {
 		}
 	}
 }
+
+func TestAttackChainHostJoins(t *testing.T) {
+	id := int64(0)
+	row := func(typ, object, severity, evidence string) storage.Finding {
+		id++
+		return storage.Finding{ID: id, FindingInput: storage.FindingInput{AssessmentID: 5, FindingType: typ, Title: typ + ": " + object, AffectedObject: object, Severity: severity, EvidenceJSON: evidence}}
+	}
+	sync := row("ad_entra_connect_sync_account", "MSOL_1A2B@CORP.EXAMPLE", "high", `{}`)
+	sync.RelatedObject = "SYNC01"
+	paths := attackChainPaths([]storage.Finding{
+		sync,
+		row("netexec_privileged_access", "192.0.2.20", "high", `{"protocol":"SMB","target":"192.0.2.20","host":"SYNC01"}`),
+		row("netexec_privileged_access", "192.0.2.21", "high", `{"protocol":"SMB","target":"192.0.2.21","host":"APP01"}`),
+		row("smb_spooler_service_running", "DC01", "medium", `{}`),
+		row("unconstrained_delegation_configured", "APP01$", "medium", `{}`),
+		row("ad_account_privileged_not_protected", "CORP.EXAMPLE", "low", `{"affected_objects":["ADMIN-T0@CORP.EXAMPLE"]}`),
+		row("smb_signed_in_accounts", "WS07", "informational", `{"host":"WS07","target":"192.0.2.37","accounts":["CORP\\admin-t0"]}`),
+		row("smb_signed_in_accounts", "SQL01", "informational", `{"host":"SQL01","target":"192.0.2.33","accounts":["CORP\\admin-t0","CORP\\svc"]}`),
+		row("ad_account_laps_password_readers", "CORP.EXAMPLE", "high", `{"readers":[{"principal_name":"DOMAIN USERS@CORP.EXAMPLE","reader_class":"broad","computers":["WS07.CORP.EXAMPLE","WS08.CORP.EXAMPLE"]},{"principal_name":"HELPDESK@CORP.EXAMPLE","reader_class":"delegated","computers":["SQL01.CORP.EXAMPLE"]}]}`),
+		row("mssql_impersonation_grant", "SQL01", "high", `{"host":"SQL01","grantee":"CORP\\svc_app","impersonates":"sa"}`),
+		row("mssql_impersonation_grant", "SQL01", "medium", `{"host":"SQL01","grantee":"reporting","impersonates":"etl"}`),
+	})
+	byKey := map[string]CriticalPath{}
+	for _, path := range paths {
+		byKey[path.Capability+"|"+path.Target] = path
+	}
+	if _, ok := byKey["entra-connect-admin|SYNC01"]; !ok {
+		t.Fatalf("no Entra Connect path: %v", byKey)
+	}
+	unconstrained := byKey["coerce-unconstrained|APP01$"]
+	if !strings.Contains(unconstrained.ConfirmedPrereqs[0], "local administrator access PwnFlow's credentials have on APP01$") || len(unconstrained.UnverifiedPrereqs) != 2 {
+		t.Fatalf("unconstrained path does not use the admin access: %+v", unconstrained)
+	}
+	if laps, ok := byKey["laps-session-credentials|WS07"]; !ok || len(laps.ConfirmedPrereqs) != 5 {
+		t.Fatalf("LAPS path: %+v", byKey)
+	}
+	if _, ok := byKey["laps-session-credentials|SQL01"]; ok {
+		t.Fatal("a delegated LAPS reader started a path any account could take")
+	}
+	if sql, ok := byKey["mssql-sysadmin-session-credentials|SQL01"]; !ok || !strings.Contains(sql.ConfirmedPrereqs[0], "Impersonate sa") {
+		t.Fatalf("SQL path: %+v", byKey)
+	}
+	count := 0
+	for key := range byKey {
+		if strings.HasPrefix(key, "mssql-sysadmin-session-credentials|") {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("a non-sysadmin impersonation started a path (%d)", count)
+	}
+}

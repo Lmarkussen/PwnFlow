@@ -50,6 +50,11 @@ func WriteReportFormat(ctx context.Context, db *storage.DB, assessmentID int64, 
 	marked := markRetiredSources(append([]storage.Finding(nil), rows...))
 	diff, known := computeRunDiff(marked, loadRunHistory(ctx, db, assessmentID))
 	content := renderReport(rows, gaps, diff, known, domain, target, resultsRoot, now)
+	if observations, err := db.ListObservations(ctx, assessmentID); err == nil {
+		if comparison, ok := compareAccounts(marked, observations); ok {
+			content += renderAccountComparison(comparison)
+		}
+	}
 	if format == "html" {
 		content = reportHTML(content, "PwnFlow assessment report: "+domain)
 	}

@@ -77,3 +77,76 @@ func TestListFindingsMarksFindingsNotReobserved(t *testing.T) {
 		}
 	}
 }
+
+// A run as another account seeing less is not the target changing: only a
+// later run as the same account retires a Finding.
+func TestAnotherAccountNeverRetiresAFinding(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(filepath.Join(t.TempDir(), "enumeration.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.UpsertTarget(ctx, "corp.example", "192.0.2.10"); err != nil {
+		t.Fatal(err)
+	}
+	target, _ := db.TargetID(ctx, "corp.example", "192.0.2.10")
+	module, _ := db.RegisterModule(ctx, "Check Sessions", "NetExec (nxc)", "SMB", "", "SMB_sessions.txt")
+	start := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+	execute := func(account string, started time.Time) int64 {
+		db.SetAccount(account)
+		id, err := db.RecordExecutionID(ctx, target, module, started, started.Add(time.Minute), "completed", 0, "artifact.txt", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := fmt.Sprintf("job-%d", id)
+		if _, err := db.QueueAnalysis(ctx, key, target, id, "NetExec (nxc)", "artifact.txt"); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.SetAnalysisStatus(ctx, key, AnalysisComplete, "v1", ""); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	finding := func(key string, execution int64, observed time.Time) FindingInput {
+		return FindingInput{FindingKey: key, AssessmentID: target, SourceTool: "NetExec (nxc)", SourceExecution: execution, FindingType: key, Title: key,
+			Severity: "high", Confidence: "fixture", EvidenceJSON: "{}", ArtifactPath: "artifact.txt", ArtifactRef: "line:1", ObservedAt: observed, Status: "open", ParserVersion: "v1"}
+	}
+	alice := execute(AccountName(`CORP\alice`, "corp.example"), start)
+	if err := db.IngestFindings(ctx, []FindingInput{finding("admin-on-srv01", alice, start.Add(time.Minute)), finding("shared", alice, start.Add(time.Minute))}); err != nil {
+		t.Fatal(err)
+	}
+	bob := execute("bob@corp.example", start.Add(time.Hour))
+	if err := db.IngestFindings(ctx, []FindingInput{finding("shared", bob, start.Add(time.Hour+time.Minute))}); err != nil {
+		t.Fatal(err)
+	}
+	stale := func() map[string]bool {
+		rows, err := db.ListFindings(ctx, target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := map[string]bool{}
+		for _, row := range rows {
+			result[row.FindingKey] = row.NotReobserved
+		}
+		return result
+	}
+	if got := stale(); got["admin-on-srv01"] || got["shared"] {
+		t.Fatalf("bob's run retired alice's Findings: %v", got)
+	}
+	observations, err := db.ListObservations(ctx, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, observation := range observations {
+		seen[fmt.Sprintf("%d %s %v", observation.FindingID, observation.Account, observation.Current)] = true
+	}
+	if len(observations) != 3 || !seen["1 alice@corp.example true"] || !seen["2 alice@corp.example true"] || !seen["2 bob@corp.example true"] {
+		t.Fatalf("observations %+v", observations)
+	}
+	execute(AccountName("alice", "corp.example"), start.Add(2*time.Hour))
+	if got := stale(); !got["admin-on-srv01"] {
+		t.Fatalf("alice's own later run did not retire her Finding: %v", got)
+	}
+}

@@ -64,7 +64,13 @@ WSUS over HTTP after a DHCPv6 DNS takeover; a recovered or readable
 credential of a privileged account; and roast material (Kerberoast or AS-REP)
 PwnFlow collected for an account that is privileged or that holds a control
 right over a Tier 0 object, a GPO or another account, matched by account name
-and domain. Each step names the
+and domain; administrative access PwnFlow's credentials have on the Entra
+Connect server (its sync account replicates the domain's secrets); a LAPS
+password a broad group may read, or SQL Server impersonation of `sa` or any
+login, on a host where a privileged account is signed in. When PwnFlow's
+credentials administer an unconstrained-delegation host, the coercion path
+starts from that access. Hosts are matched by their first DNS label or
+address. Each step names the
 Finding it relies on, and a chain stays potential with its unverified
 conditions listed.
 

@@ -63,11 +63,13 @@ type Finding struct {
 // Finding was last observed. Re-observation moves last_seen to the later
 // execution, so a Finding that is still present never matches.
 // Modules are matched by name and tool: every PwnFlow session registers its
-// modules again under new ids.
+// modules again under new ids. Only a later run as the same account retires a
+// Finding: another account seeing less is a difference between accounts, not
+// a change of the target.
 const notReobservedExpression = `EXISTS (
 	SELECT 1 FROM executions source
 	JOIN modules source_def ON source_def.id = source.module_id
-	JOIN executions later ON later.target_id = source.target_id AND later.id <> source.id
+	JOIN executions later ON later.target_id = source.target_id AND later.id <> source.id AND later.account = source.account
 	JOIN modules later_def ON later_def.id = later.module_id AND later_def.name = source_def.name AND later_def.tool = source_def.tool
 	JOIN analysis_jobs job ON job.execution_id = later.id AND upper(job.status) = 'COMPLETE'
 	WHERE source.id = findings.source_execution_id
@@ -101,6 +103,9 @@ func (d *DB) ResetDerivedState(ctx context.Context, assessmentID int64) (int64, 
 		if _, err := transaction.ExecContext(ctx, "DELETE FROM finding_history WHERE finding_id IN (SELECT id FROM findings WHERE assessment_id=?)", assessmentID); err != nil {
 			return 0, err
 		}
+		if _, err := transaction.ExecContext(ctx, "DELETE FROM finding_observations WHERE finding_id IN (SELECT id FROM findings WHERE assessment_id=?)", assessmentID); err != nil {
+			return 0, err
+		}
 		if _, err := transaction.ExecContext(ctx, "DELETE FROM findings WHERE assessment_id=?", assessmentID); err != nil {
 			return 0, err
 		}
@@ -112,6 +117,9 @@ func (d *DB) ResetDerivedState(ctx context.Context, assessmentID int64) (int64, 
 			return 0, err
 		}
 		if _, err := transaction.ExecContext(ctx, "DELETE FROM finding_history"); err != nil {
+			return 0, err
+		}
+		if _, err := transaction.ExecContext(ctx, "DELETE FROM finding_observations"); err != nil {
 			return 0, err
 		}
 		if _, err := transaction.ExecContext(ctx, "DELETE FROM findings"); err != nil {
@@ -150,6 +158,11 @@ func (d *DB) IngestFindings(ctx context.Context, inputs []FindingInput) error {
 			if _, err := transaction.ExecContext(ctx, `INSERT INTO finding_history(finding_id,observed_at,field,old_value,new_value) VALUES(?,?,?,?,?)`, findingID, observed, "severity", previousSeverity, input.Severity); err != nil {
 				return err
 			}
+		}
+		// The observing account is the source execution's; a Finding without
+		// one is recorded under the session's account.
+		if _, err := transaction.ExecContext(ctx, `INSERT INTO finding_observations(finding_id,account,first_seen,last_seen) VALUES(?, COALESCE((SELECT account FROM executions WHERE id=?), ?), ?, ?) ON CONFLICT(finding_id,account) DO UPDATE SET last_seen=CASE WHEN julianday(excluded.last_seen) > julianday(finding_observations.last_seen) THEN excluded.last_seen ELSE finding_observations.last_seen END`, findingID, nullableID(input.SourceExecution), d.account, observed, observed); err != nil {
+			return err
 		}
 		evidenceKey := evidenceKey(input)
 		if _, err := transaction.ExecContext(ctx, `INSERT INTO finding_evidence(finding_id,evidence_key,source_execution_id,artifact_path,artifact_ref,evidence_json,observed_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(evidence_key) DO NOTHING`, findingID, evidenceKey, nullableID(input.SourceExecution), input.ArtifactPath, input.ArtifactRef, input.EvidenceJSON, observed); err != nil {
@@ -216,4 +229,45 @@ func (d *DB) FindingEvidenceCount(ctx context.Context, findingID int64) (int, er
 	var count int
 	err := d.QueryRowContext(ctx, `SELECT COUNT(*) FROM finding_evidence WHERE finding_id=?`, findingID).Scan(&count)
 	return count, err
+}
+
+// Observation is one account's sighting of a Finding.
+type Observation struct {
+	FindingID           int64
+	Account             string
+	FirstSeen, LastSeen time.Time
+	// Current is false when a later completed and analyzed run of the
+	// Finding's source module as the same account no longer reported it.
+	Current bool
+}
+
+// ListObservations returns every account's sightings of an assessment's
+// Findings.
+func (d *DB) ListObservations(ctx context.Context, assessmentID int64) ([]Observation, error) {
+	rows, err := d.QueryContext(ctx, `SELECT o.finding_id, o.account, o.first_seen, o.last_seen, NOT EXISTS (
+	SELECT 1 FROM executions source
+	JOIN modules source_def ON source_def.id = source.module_id
+	JOIN executions later ON later.target_id = source.target_id AND later.account = o.account
+	JOIN modules later_def ON later_def.id = later.module_id AND later_def.name = source_def.name AND later_def.tool = source_def.tool
+	JOIN analysis_jobs job ON job.execution_id = later.id AND upper(job.status) = 'COMPLETE'
+	WHERE source.id = f.source_execution_id
+	  AND lower(later.status) = 'completed'
+	  AND julianday(later.started_at) > julianday(o.last_seen))
+FROM finding_observations o JOIN findings f ON f.id = o.finding_id WHERE f.assessment_id = ? ORDER BY o.finding_id, o.account`, assessmentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var observations []Observation
+	for rows.Next() {
+		var observation Observation
+		var first, last string
+		if err := rows.Scan(&observation.FindingID, &observation.Account, &first, &last, &observation.Current); err != nil {
+			return nil, err
+		}
+		observation.FirstSeen, _ = time.Parse(time.RFC3339Nano, first)
+		observation.LastSeen, _ = time.Parse(time.RFC3339Nano, last)
+		observations = append(observations, observation)
+	}
+	return observations, rows.Err()
 }

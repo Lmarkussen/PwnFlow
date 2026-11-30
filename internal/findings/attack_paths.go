@@ -3,6 +3,7 @@ package findings
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"sort"
 	"strings"
 
@@ -44,6 +45,7 @@ func attackChainPaths(rows []storage.Finding) []CriticalPath {
 		return storage.Finding{}, false
 	}
 	var paths []CriticalPath
+	hosts := indexHosts(byType)
 
 	coercion, coercionOK := first("smb_webclient_service_running", "smb_spooler_service_running")
 	coercionMethod := "the Print Spooler (MS-RPRN)"
@@ -71,13 +73,20 @@ func attackChainPaths(rows []storage.Finding) []CriticalPath {
 			if strings.EqualFold(unconstrained.Severity, "informational") {
 				continue // a domain controller's own default
 			}
+			control := attackChainStep{"Take control of " + unconstrained.AffectedObject + ", which has unconstrained delegation", unconstrained}
+			unverified := []string{"control of the unconstrained-delegation principal (its credentials or host)", "a name and SPN that route the coerced authentication to that principal", "coercion succeeds from the operator's position"}
+			if access, ok := hosts.admin[hostKey(unconstrained.AffectedObject)]; ok {
+				// PwnFlow's credentials already administer the host.
+				control = attackChainStep{"Use the local administrator access PwnFlow's credentials have on " + unconstrained.AffectedObject + ", which has unconstrained delegation", access}
+				unverified = unverified[1:]
+			}
 			paths = append(paths, attackChain("coerce-unconstrained", "Coerce the domain controller to an unconstrained-delegation principal", unconstrained.AffectedObject,
 				[]attackChainStep{
-					{"Take control of " + unconstrained.AffectedObject + ", which has unconstrained delegation", unconstrained},
+					control,
 					{"Coerce " + coercion.AffectedObject + " to authenticate to it through " + coercionMethod, coercion},
 					{"Extract the domain controller's forwarded TGT and use it to replicate secrets (DCSync)", unconstrained},
 				},
-				[]string{"control of the unconstrained-delegation principal (its credentials or host)", "a name and SPN that route the coerced authentication to that principal", "coercion succeeds from the operator's position"},
+				unverified,
 				"An unconstrained-delegation principal and a coercion-capable domain controller were both observed; together they let the principal's controller capture the domain controller's TGT."))
 		}
 	}
@@ -215,6 +224,155 @@ func attackChainPaths(rows []storage.Finding) []CriticalPath {
 		}
 	}
 	paths = append(paths, roastedAccountPaths(byType, privileged)...)
+	paths = append(paths, hostAccessPaths(byType, privileged, hosts)...)
+	return paths
+}
+
+// hostIndex joins Findings about the same host: PwnFlow's administrative
+// access and the accounts signed in, keyed by host name (first DNS label, no
+// trailing $) and by address.
+type hostIndex struct {
+	admin    map[string]storage.Finding
+	sessions map[string]storage.Finding
+}
+
+func hostKey(name string) string {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if at := strings.IndexByte(name, '@'); at >= 0 {
+		name = name[:at]
+	}
+	if dot := strings.IndexByte(name, '.'); dot >= 0 && net.ParseIP(name) == nil {
+		name = name[:dot]
+	}
+	return strings.TrimSuffix(name, "$")
+}
+
+func indexHosts(byType map[string][]storage.Finding) hostIndex {
+	index := hostIndex{admin: map[string]storage.Finding{}, sessions: map[string]storage.Finding{}}
+	add := func(into map[string]storage.Finding, finding storage.Finding, names ...string) {
+		for _, name := range names {
+			if key := hostKey(name); key != "" {
+				if _, exists := into[key]; !exists {
+					into[key] = finding
+				}
+			}
+		}
+	}
+	for _, access := range byType["netexec_privileged_access"] {
+		var evidence map[string]any
+		_ = json.Unmarshal([]byte(access.EvidenceJSON), &evidence)
+		if protocol := cpFirstString(evidence, "protocol"); protocol == "" || strings.EqualFold(protocol, "SMB") {
+			add(index.admin, access, access.AffectedObject, cpFirstString(evidence, "host"), cpFirstString(evidence, "target"))
+		}
+	}
+	for _, session := range byType["smb_signed_in_accounts"] {
+		var evidence map[string]any
+		_ = json.Unmarshal([]byte(session.EvidenceJSON), &evidence)
+		add(index.sessions, session, session.AffectedObject, cpFirstString(evidence, "host"), cpFirstString(evidence, "target"))
+	}
+	return index
+}
+
+// privilegedSession returns the privileged accounts signed in on a host.
+func (index hostIndex) privilegedSession(host string, privileged map[string]storage.Finding) (storage.Finding, []string, storage.Finding, bool) {
+	session, ok := index.sessions[hostKey(host)]
+	if !ok {
+		return storage.Finding{}, nil, storage.Finding{}, false
+	}
+	var evidence map[string]any
+	_ = json.Unmarshal([]byte(session.EvidenceJSON), &evidence)
+	var accounts []string
+	var source storage.Finding
+	for _, account := range cpStringSlice(evidence["accounts"]) {
+		if row, ok := privileged[normalizeAccountName(account)]; ok {
+			accounts = append(accounts, account)
+			source = row
+		}
+	}
+	return session, accounts, source, len(accounts) > 0
+}
+
+// hostAccessPaths joins what PwnFlow can do on a host with what that host
+// holds: the Entra Connect sync credentials, or a privileged account's
+// session reached through a LAPS password any account can read or through
+// SQL Server impersonation of a sysadmin login.
+func hostAccessPaths(byType map[string][]storage.Finding, privileged map[string]storage.Finding, hosts hostIndex) []CriticalPath {
+	var paths []CriticalPath
+	for _, sync := range byType["ad_entra_connect_sync_account"] {
+		server := sync.RelatedObject
+		access, ok := hosts.admin[hostKey(server)]
+		if server == "" || !ok {
+			continue
+		}
+		paths = append(paths, attackChain("entra-connect-admin", "Take the Entra Connect sync credentials from a server you administer", server,
+			[]attackChainStep{
+				{"Use the local administrator access PwnFlow's credentials have on " + server + ", the Entra Connect server", access},
+				{"Recover the sync account " + sync.AffectedObject + "'s password from the Entra Connect configuration on " + server, sync},
+				{"Replicate the domain's password hashes (DCSync) as the sync account", sync},
+			},
+			[]string{"password hash synchronisation is enabled, so the sync account holds the replication rights", "the configuration database can be decrypted on the host", "endpoint protection allows it"},
+			"PwnFlow's credentials administer the server Entra Connect runs on; the sync account's password is stored there, and the account replicates the domain's secrets."))
+	}
+	sessionChain := func(template, title, host string, first []attackChainStep, unverified []string, reason string) {
+		session, accounts, source, ok := hosts.privilegedSession(host, privileged)
+		if !ok {
+			return
+		}
+		names := strings.Join(accounts, ", ")
+		steps := append(first,
+			attackChainStep{names + " signed in on " + session.AffectedObject, session},
+			attackChainStep{names + " is privileged", source},
+			attackChainStep{"Extract the signed-in account's credentials or Kerberos tickets from LSASS on " + session.AffectedObject + " and use them", session},
+		)
+		paths = append(paths, attackChain(template, title, session.AffectedObject, steps, append(unverified, "the session is interactive and leaves reusable material in memory", "Credential Guard, LSA protection and endpoint protection do not block the extraction"), reason))
+	}
+	for _, laps := range byType["ad_account_laps_password_readers"] {
+		var evidence struct {
+			Readers []struct {
+				Name      string   `json:"principal_name"`
+				Class     string   `json:"reader_class"`
+				Computers []string `json:"computers"`
+			} `json:"readers"`
+		}
+		if json.Unmarshal([]byte(laps.EvidenceJSON), &evidence) != nil {
+			continue
+		}
+		done := map[string]bool{}
+		for _, reader := range evidence.Readers {
+			if reader.Class != readerBroad {
+				continue
+			}
+			for _, computer := range reader.Computers {
+				key := hostKey(computer)
+				if done[key] {
+					continue
+				}
+				done[key] = true
+				sessionChain("laps-session-credentials", "Read a LAPS password any account can read and take a privileged session", computer,
+					[]attackChainStep{
+						{"Read the LAPS local administrator password of " + computer + " - " + reader.Name + " may read it", laps},
+						{"Log in to " + computer + " as its local administrator", laps},
+					},
+					[]string{"the LAPS password is current and the local administrator account is enabled for network logon"},
+					"A broad group may read the LAPS password of a host where a privileged account is signed in; any domain account becomes that host's administrator.")
+			}
+		}
+	}
+	for _, grant := range byType["mssql_impersonation_grant"] {
+		if !strings.EqualFold(grant.Severity, "high") {
+			continue // only sa or any login gives sysadmin
+		}
+		var evidence map[string]any
+		_ = json.Unmarshal([]byte(grant.EvidenceJSON), &evidence)
+		host := fallbackString(cpFirstString(evidence, "host"), grant.AffectedObject)
+		sessionChain("mssql-sysadmin-session-credentials", "Impersonate a SQL sysadmin and take a privileged session on the same host", host,
+			[]attackChainStep{
+				{"Impersonate " + cpFirstString(evidence, "impersonates") + " on SQL Server " + host + " (EXECUTE AS LOGIN) to act as sysadmin", grant},
+				{"Run commands on " + host + " as the SQL Server service account (xp_cmdshell) and escalate to SYSTEM", grant},
+			},
+			[]string{"the assessment account is, or can act as, " + cpFirstString(evidence, "grantee"), "xp_cmdshell can be enabled", "the service account can reach SYSTEM (local administrator or SeImpersonate)"},
+			"A login may impersonate a SQL sysadmin on a host where a privileged account is signed in; sysadmin runs operating-system commands on that host.")
+	}
 	return paths
 }
 

@@ -8,10 +8,38 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
-type DB struct{ *sql.DB }
+type DB struct {
+	*sql.DB
+	// account is the assessment account this session records executions and
+	// runs under (see SetAccount); "" in databases written before accounts
+	// were recorded and in sessions that never set one.
+	account string
+}
+
+// SetAccount names the account this session authenticates as (see
+// AccountName). Executions, runs and Finding observations are recorded under
+// it, so a run as another account never retires what this one saw.
+func (d *DB) SetAccount(account string) { d.account = strings.ToLower(strings.TrimSpace(account)) }
+
+// Account is the session's account.
+func (d *DB) Account() string { return d.account }
+
+// AccountName is the one spelling of an assessment account: the user name
+// without any DOMAIN\ or @domain part, at the assessment domain, lower case.
+func AccountName(username, domain string) string {
+	user := strings.TrimSpace(username)
+	if index := strings.LastIndexByte(user, '\\'); index >= 0 {
+		user = user[index+1:]
+	}
+	if index := strings.IndexByte(user, '@'); index >= 0 {
+		user = user[:index]
+	}
+	return strings.ToLower(user + "@" + strings.TrimSpace(domain))
+}
 
 func Open(path string) (*DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
@@ -22,7 +50,7 @@ func Open(path string) (*DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	d := &DB{db}
+	d := &DB{DB: db}
 	if err := d.migrate(); err != nil {
 		db.Close()
 		return nil, err
@@ -47,7 +75,7 @@ func OpenReadOnly(path string) (*DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	d := &DB{db}
+	d := &DB{DB: db}
 	if err := d.validateSchema(); err != nil {
 		db.Close()
 		return nil, err
@@ -112,6 +140,17 @@ func (d *DB) migrate() error {
 			return err
 		}
 	}
+	if version < 5 {
+		// Accounts: which account ran each execution and run, and which
+		// accounts observed each Finding. Earlier rows keep "".
+		if _, err := transaction.Exec(`ALTER TABLE executions ADD COLUMN account TEXT NOT NULL DEFAULT '';
+ALTER TABLE runs ADD COLUMN account TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS finding_observations (finding_id INTEGER NOT NULL, account TEXT NOT NULL, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, PRIMARY KEY(finding_id, account), FOREIGN KEY(finding_id) REFERENCES findings(id) ON DELETE CASCADE);
+INSERT OR IGNORE INTO finding_observations(finding_id,account,first_seen,last_seen) SELECT id,'',first_seen,last_seen FROM findings;
+INSERT INTO schema_migrations(version) VALUES(5);`); err != nil {
+			return err
+		}
+	}
 	return transaction.Commit()
 }
 
@@ -121,11 +160,13 @@ type Run struct {
 	Started  time.Time
 	Finished time.Time
 	Status   string
+	// Account is the account the run authenticated as ("" when unrecorded).
+	Account string
 }
 
 // RecordRun stores a Default Enumeration batch and returns its id.
 func (d *DB) RecordRun(ctx context.Context, targetID int64, started, finished time.Time, status string) (int64, error) {
-	result, err := d.ExecContext(ctx, `INSERT INTO runs(target_id,started_at,finished_at,status) VALUES(?,?,?,?)`, targetID, started.UTC().Format(time.RFC3339Nano), finished.UTC().Format(time.RFC3339Nano), status)
+	result, err := d.ExecContext(ctx, `INSERT INTO runs(target_id,started_at,finished_at,status,account) VALUES(?,?,?,?,?)`, targetID, started.UTC().Format(time.RFC3339Nano), finished.UTC().Format(time.RFC3339Nano), status, d.account)
 	if err != nil {
 		return 0, err
 	}
@@ -134,7 +175,7 @@ func (d *DB) RecordRun(ctx context.Context, targetID int64, started, finished ti
 
 // Runs lists the recorded batches of an assessment, newest first.
 func (d *DB) Runs(ctx context.Context, targetID int64) ([]Run, error) {
-	rows, err := d.QueryContext(ctx, `SELECT id,started_at,COALESCE(finished_at,''),status FROM runs WHERE target_id=? ORDER BY started_at DESC, id DESC`, targetID)
+	rows, err := d.QueryContext(ctx, `SELECT id,started_at,COALESCE(finished_at,''),status,account FROM runs WHERE target_id=? ORDER BY started_at DESC, id DESC`, targetID)
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +184,7 @@ func (d *DB) Runs(ctx context.Context, targetID int64) ([]Run, error) {
 	for rows.Next() {
 		var run Run
 		var started, finished string
-		if err := rows.Scan(&run.ID, &started, &finished, &run.Status); err != nil {
+		if err := rows.Scan(&run.ID, &started, &finished, &run.Status, &run.Account); err != nil {
 			return nil, err
 		}
 		run.Started, _ = time.Parse(time.RFC3339Nano, started)
@@ -223,7 +264,7 @@ func (d *DB) RecordExecution(ctx context.Context, targetID, moduleID int64, star
 }
 
 func (d *DB) RecordExecutionID(ctx context.Context, targetID, moduleID int64, started, finished time.Time, status string, exitCode int, output, summary string) (int64, error) {
-	result, err := d.ExecContext(ctx, `INSERT INTO executions(target_id,module_id,started_at,finished_at,duration_ms,status,exit_code,output_path,error_summary) VALUES(?,?,?,?,?,?,?,?,?)`, targetID, moduleID, started.UTC().Format(time.RFC3339Nano), finished.UTC().Format(time.RFC3339Nano), finished.Sub(started).Milliseconds(), status, exitCode, output, summary)
+	result, err := d.ExecContext(ctx, `INSERT INTO executions(target_id,module_id,started_at,finished_at,duration_ms,status,exit_code,output_path,error_summary,account) VALUES(?,?,?,?,?,?,?,?,?,?)`, targetID, moduleID, started.UTC().Format(time.RFC3339Nano), finished.UTC().Format(time.RFC3339Nano), finished.Sub(started).Milliseconds(), status, exitCode, output, summary, d.account)
 	if err != nil {
 		return 0, err
 	}
