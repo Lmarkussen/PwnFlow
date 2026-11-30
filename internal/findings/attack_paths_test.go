@@ -115,3 +115,53 @@ func TestAttackChainTemplates(t *testing.T) {
 		t.Fatal("chains are not part of the Critical projection")
 	}
 }
+
+func TestAttackChainRoastedAccounts(t *testing.T) {
+	id := int64(0)
+	row := func(typ, object, evidence string) storage.Finding {
+		id++
+		return storage.Finding{ID: id, FindingInput: storage.FindingInput{AssessmentID: 5, FindingType: typ, Title: typ + ": " + object, AffectedObject: object, Severity: "medium", EvidenceJSON: evidence}}
+	}
+	paths := attackChainPaths([]storage.Finding{
+		row("kerberos_ticket_material_collected", `corp.example\svc-sql`, `{}`),
+		row("kerberos_ticket_material_collected", `corp.example\gmsa-web$`, `{}`),
+		row("asrep_material_collected", `corp.example\svc-admin`, `{}`),
+		row("kerberos_ticket_material_collected", `corp.example\svc-none`, `{}`),
+		// Same name in another domain: must not match.
+		row("kerberos_ticket_material_collected", `partner.example\helpdesk`, `{}`),
+		row("ad_account_privileged_not_protected", "CORP.EXAMPLE", `{"affected_objects":["SVC-ADMIN@CORP.EXAMPLE"]}`),
+		row("ad_acl_lateral_control", "CORP.EXAMPLE", `{"grants":[
+			{"principal":"SVC-SQL@CORP.EXAMPLE","right":"WriteOwner","target":"IT@CORP.EXAMPLE"},
+			{"principal":"SVC-SQL@CORP.EXAMPLE","right":"ForceChangePassword","target":"ALICE@CORP.EXAMPLE"},
+			{"principal":"HELPDESK@CORP.EXAMPLE","right":"GenericAll","target":"BOB@CORP.EXAMPLE"}]}`),
+		row("ad_shadow_admin_rights", "CORP.EXAMPLE", `{"grants":[{"principal":"GMSA-WEB$@CORP.EXAMPLE","right":"GenericWrite","target":"DC01$@CORP.EXAMPLE"}]}`),
+	})
+	byKey := map[string]CriticalPath{}
+	for _, path := range paths {
+		byKey[path.Capability+"|"+path.Target] = path
+	}
+	if len(paths) != 3 {
+		t.Fatalf("want three roast chains, got %v", byKey)
+	}
+	lateral, ok := byKey[`roast-lateral-control|corp.example\svc-sql`]
+	if !ok || len(lateral.ConfirmedPrereqs) != 3 || !strings.Contains(lateral.ConfirmedPrereqs[1], "WriteOwner on IT@CORP.EXAMPLE (and 1 more)") {
+		t.Fatalf("lateral chain %+v", lateral)
+	}
+	if _, ok := byKey[`roast-tier0-control|corp.example\gmsa-web$`]; !ok {
+		t.Fatalf("gMSA ticket not joined to its Tier 0 grant: %v", byKey)
+	}
+	if privileged, ok := byKey[`roast-privileged|corp.example\svc-admin`]; !ok || !strings.Contains(privileged.ConfirmedPrereqs[0], "AS-REP") {
+		t.Fatalf("privileged AS-REP chain %+v", privileged)
+	}
+}
+
+func TestDomainsAgree(t *testing.T) {
+	for _, c := range []struct {
+		left, right string
+		want        bool
+	}{{"", "corp.example", true}, {"corp", "corp.example", true}, {"corp.example", "corp.example", true}, {"partner.example", "corp.example", false}, {"partner", "corp.example", false}} {
+		if got := domainsAgree(c.left, c.right); got != c.want {
+			t.Fatalf("domainsAgree(%q, %q) = %v", c.left, c.right, got)
+		}
+	}
+}

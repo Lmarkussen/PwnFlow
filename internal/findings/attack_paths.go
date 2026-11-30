@@ -214,7 +214,105 @@ func attackChainPaths(rows []storage.Finding) []CriticalPath {
 				"A credential PwnFlow recovered or could read belongs to a privileged account."))
 		}
 	}
+	paths = append(paths, roastedAccountPaths(byType, privileged)...)
 	return paths
+}
+
+// roastControlFamilies are the grouped control Findings whose grants a cracked
+// account can use, with what using the grant leads to.
+var roastControlFamilies = []struct{ typ, template, title, outcome string }{
+	{"ad_shadow_admin_rights", "roast-tier0-control", "Crack a roasted account that controls a Tier 0 object", "Use the right to take over the Tier 0 object, and with it the domain"},
+	{"ad_gpo_control_by_non_admin", "roast-gpo-control", "Crack a roasted account that controls Group Policy", "Edit the Group Policy object to run code on the computers it applies to"},
+	{"ad_acl_lateral_control", "roast-lateral-control", "Crack a roasted account that controls other accounts", "Use the right to take the object over and continue with its rights"},
+}
+
+// roastedAccountPaths joins roast material PwnFlow collected to what the
+// account can do once its password is cracked: a privileged account, or a
+// control right the directory grants it.
+func roastedAccountPaths(byType map[string][]storage.Finding, privileged map[string]storage.Finding) []CriticalPath {
+	var paths []CriticalPath
+	for _, typ := range []string{"kerberos_ticket_material_collected", "asrep_material_collected"} {
+		material := "Kerberoast (TGS) ticket"
+		if typ == "asrep_material_collected" {
+			material = "AS-REP"
+		}
+		for _, ticket := range byType[typ] {
+			account := strings.TrimSpace(ticket.AffectedObject)
+			if account == "" {
+				continue
+			}
+			crack := attackChainStep{"Crack the " + material + " PwnFlow collected for " + account + " offline to recover its password", ticket}
+			unverified := []string{"the password is weak enough to crack offline"}
+			if source, ok := privileged[normalizeAccountName(account)]; ok {
+				paths = append(paths, attackChain("roast-privileged", "Crack the roasted password of a privileged account", account,
+					[]attackChainStep{crack, {account + " is privileged", source}}, unverified,
+					"Roast material was collected for an account the directory shows to be privileged; cracking it offline needs no further access."))
+				continue
+			}
+			for _, family := range roastControlFamilies {
+				for _, control := range byType[family.typ] {
+					grants := grantsHeldBy(control, account)
+					if len(grants) == 0 {
+						continue
+					}
+					held := grants[0]
+					if len(grants) > 1 {
+						held += fmt.Sprintf(" (and %d more)", len(grants)-1)
+					}
+					paths = append(paths, attackChain(family.template, family.title, account,
+						[]attackChainStep{crack, {account + " holds " + held, control}, {family.outcome, control}},
+						append(unverified, "the right is effective (no deny or conflicting inherited ACE)"),
+						"Roast material was collected for an account the directory grants a control right; cracking it offline turns the grant into the operator's."))
+					break
+				}
+			}
+		}
+	}
+	return paths
+}
+
+// grantsHeldBy lists "right on target" for each grant of a grouped control
+// Finding whose principal is account. Names compare without domain and
+// trailing $, and the domains must agree when both are known.
+func grantsHeldBy(control storage.Finding, account string) []string {
+	var evidence struct {
+		Grants []struct{ Principal, Right, Target string } `json:"grants"`
+	}
+	if json.Unmarshal([]byte(control.EvidenceJSON), &evidence) != nil {
+		return nil
+	}
+	user, domain := splitAccount(account)
+	var held []string
+	for _, grant := range evidence.Grants {
+		grantUser, grantDomain := splitAccount(grant.Principal)
+		if grantUser == "" || grantUser != user || !domainsAgree(domain, grantDomain) {
+			continue
+		}
+		held = append(held, grant.Right+" on "+grant.Target)
+	}
+	return held
+}
+
+// splitAccount reduces DOMAIN\user and user@domain to a lower-case name
+// without a trailing $ and its domain.
+func splitAccount(name string) (user, domain string) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if index := strings.LastIndexByte(name, '\\'); index >= 0 {
+		domain, name = name[:index], name[index+1:]
+	} else if index := strings.IndexByte(name, '@'); index >= 0 {
+		name, domain = name[:index], name[index+1:]
+	}
+	return strings.TrimSuffix(name, "$"), domain
+}
+
+// domainsAgree accepts an unknown domain, an exact match, and a NetBIOS name
+// that is the first label of the other side's DNS name.
+func domainsAgree(left, right string) bool {
+	if left == "" || right == "" || left == right {
+		return true
+	}
+	first := func(name string) string { return strings.SplitN(name, ".", 2)[0] }
+	return (!strings.Contains(left, ".") && left == first(right)) || (!strings.Contains(right, ".") && right == first(left))
 }
 
 // adidnsRelayStep picks the strongest observed relay target for captured

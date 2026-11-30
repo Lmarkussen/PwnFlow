@@ -60,8 +60,11 @@ then SMB without signing); taking a privileged account's credentials from a
 host where PwnFlow's credentials are local administrator and that account is
 signed in; poisoning LLMNR/NBT-NS or taking over DNS through DHCPv6 (mitm6)
 and relaying to the strongest observed target; serving a malicious update from
-WSUS over HTTP after a DHCPv6 DNS takeover; and a recovered or readable
-credential of a privileged account. Each step names the
+WSUS over HTTP after a DHCPv6 DNS takeover; a recovered or readable
+credential of a privileged account; and roast material (Kerberoast or AS-REP)
+PwnFlow collected for an account that is privileged or that holds a control
+right over a Tier 0 object, a GPO or another account, matched by account name
+and domain. Each step names the
 Finding it relies on, and a chain stays potential with its unverified
 conditions listed.
 
