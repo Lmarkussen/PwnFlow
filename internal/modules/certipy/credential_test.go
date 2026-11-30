@@ -17,3 +17,12 @@ func TestCertipyHashLogin(t *testing.T) {
 		t.Fatalf("preview %s", preview)
 	}
 }
+
+func TestCertipyKerberosLogin(t *testing.T) {
+	runtime := testRuntime(t)
+	runtime.Password, runtime.CCache, runtime.DCHost = "", "/tmp/user.ccache", "dc01.corp.example"
+	args := strings.Join(moduleFor(t, "certipy-adcs-discovery").commandArgs(runtime, "p", true), " ")
+	if !strings.Contains(args, "-k -no-pass -target dc01.corp.example") || !strings.Contains(args, "-dc-ip 198.51.100.10") || strings.Contains(args, " -p ") {
+		t.Fatalf("args %s", args)
+	}
+}

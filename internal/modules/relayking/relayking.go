@@ -200,7 +200,7 @@ func (m Module) Check(ctx context.Context, runtime *modules.Runtime) error {
 	if runtime == nil || strings.TrimSpace(runtime.Target) == "" {
 		return fmt.Errorf("runtime target is required")
 	}
-	if strings.TrimSpace(runtime.Username) == "" || strings.TrimSpace(runtime.Secret()) == "" {
+	if strings.TrimSpace(runtime.Username) == "" || (strings.TrimSpace(runtime.Secret()) == "" && runtime.CredentialKind() != modules.CredentialKerberos) {
 		return fmt.Errorf("RelayKing authenticates with the operator's credentials; a username and a password or NT hash are required")
 	}
 	if m.audit() && strings.TrimSpace(runtime.Domain) == "" {
@@ -270,9 +270,8 @@ func (m Module) CommandArgs(runtime *modules.Runtime) []string {
 func (m Module) commandArgs(runtime *modules.Runtime, runDirectory string) []string {
 	args := []string{
 		"-u", runtime.Username,
-		credentialFlag(runtime), credentialValue(runtime),
 		"-d", runtime.Domain,
-		"--dc-ip", runtime.Target,
+		"--dc-ip", runtime.DCName(),
 		"-vv",
 		"--protocols", m.protocols(runtime),
 		"--threads", m.value(runtime, "THREADS", "10"),
@@ -282,12 +281,18 @@ func (m Module) commandArgs(runtime *modules.Runtime, runDirectory string) []str
 		"--ntlmv1",
 		"--gen-relay-list", filepath.Join(runDirectory, "relaytargets.txt"),
 	}
+	if runtime.CredentialKind() == modules.CredentialKerberos {
+		args = append(args, "-k", "--no-pass")
+	} else {
+		args = append(args, credentialFlag(runtime), credentialValue(runtime))
+	}
 	if m.audit() {
 		args = append(args, "--audit")
 		return args
 	}
-	// Single-target mode: the host the operator configured, named at the end.
-	return append(args, runtime.Target)
+	// Single-target mode: the host the operator configured, named at the end -
+	// by host name under Kerberos, which derives the service principal from it.
+	return append(args, runtime.DCName())
 }
 
 // CommandPreview implements modules.CommandPreviewProvider: the credential is never
@@ -367,4 +372,4 @@ func credentialValue(runtime *modules.Runtime) string {
 }
 
 // CredentialKinds: RelayKing logs in with -p or --hashes.
-func (m Module) CredentialKinds() []modules.CredentialKind { return modules.PasswordOrHash }
+func (m Module) CredentialKinds() []modules.CredentialKind { return modules.AnyCredential }

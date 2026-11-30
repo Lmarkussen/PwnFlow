@@ -38,11 +38,11 @@ const outputRoot = "Enumeration/Specialized"
 
 func Modules() []Module {
 	return []Module{
-		{definition: Definition{IDValue: "bloodyad-writable", Credentials: modules.PasswordOrHash, NameValue: "BloodyAD Writable Object Detail", ToolValue: "BloodyAD", SlugValue: "bloodyad-writable", Family: modules.ToolFamilyActiveDirectory, CategoryValue: modules.CategoryPermissionsAuditing, ProtocolValue: modules.ProtocolLDAP, Dependency: dependencies.BloodyAD, Enabled: true, DescriptionValue: "Reads effective writable permissions with get writable --detail. Preserves object DNs, types and writable attributes; permissions alone do not prove exploitation.", Args: bloodyADArgs}},
+		{definition: Definition{IDValue: "bloodyad-writable", Credentials: modules.AnyCredential, NameValue: "BloodyAD Writable Object Detail", ToolValue: "BloodyAD", SlugValue: "bloodyad-writable", Family: modules.ToolFamilyActiveDirectory, CategoryValue: modules.CategoryPermissionsAuditing, ProtocolValue: modules.ProtocolLDAP, Dependency: dependencies.BloodyAD, Enabled: true, DescriptionValue: "Reads effective writable permissions with get writable --detail. Preserves object DNs, types and writable attributes; permissions alone do not prove exploitation.", Args: bloodyADArgs}},
 		{definition: Definition{IDValue: "mssqlrelay-check", Credentials: modules.PasswordOrHash, NameValue: "MSSQL Encryption Assessment", ToolValue: "mssqlrelay", SlugValue: "mssqlrelay-check", Family: modules.ToolFamilyNetwork, CategoryValue: modules.CategorySecurityAuditing, ProtocolValue: modules.ProtocolMSSQL, Dependency: dependencies.MSSQLRelay, Enabled: true, Options: []string{"MSSQL_TARGET"}, DescriptionValue: "Runs mssqlrelay check against the explicitly configured MSSQL target. This reads encryption and login configuration; relay, coercion and command execution are not invoked.", Args: mssqlRelayArgs}},
 		{definition: Definition{IDValue: "mssqlpwner-enumerate", Credentials: modules.PasswordOrHash, NameValue: "MSSQL Linked-Server and Impersonation Enumeration", ToolValue: "MSSqlPwner", SlugValue: "mssqlpwner-enumerate", Family: modules.ToolFamilyNetwork, CategoryValue: modules.CategoryPermissionsAuditing, ProtocolValue: modules.ProtocolMSSQL, Dependency: dependencies.MSSqlPwner, Enabled: true, Options: []string{"MSSQL_TARGET"}, Approval: "enumerates linked-server and impersonation relationships through the explicitly selected MSSQL connection", DescriptionValue: "Runs MSSqlPwner enumerate only against the explicitly configured MSSQL target. It collects server, linked-server and impersonation relationship evidence; command execution, relay and write-capable modules are not registered.", Args: mssqlPwnerArgs}},
 		{definition: Definition{IDValue: "gpoparser-local", NameValue: "GPO Offline Analysis", ToolValue: "gpoParser", SlugValue: "gpoparser-local", Family: modules.ToolFamilyActiveDirectory, CategoryValue: modules.CategoryConfigurationAuditing, ProtocolValue: modules.ProtocolNA, Dependency: dependencies.GPOParser, Enabled: true, Options: []string{"SYSVOL", "LDAP_EXPORT"}, DescriptionValue: "Analyzes explicitly supplied SYSVOL and directory-export paths with gpoParser local. It does not contact the network or enrich an external graph database.", Args: gpoLocalArgs}},
-		{definition: Definition{IDValue: "gpoparser-remote", Credentials: modules.PasswordOrHash, NameValue: "GPO Remote Analysis", ToolValue: "gpoParser", SlugValue: "gpoparser-remote", Family: modules.ToolFamilyActiveDirectory, CategoryValue: modules.CategoryConfigurationAuditing, ProtocolValue: modules.ProtocolLDAP, Dependency: dependencies.GPOParser, Enabled: true, Approval: "reads LDAP and SYSVOL policy data from the configured domain controller", DescriptionValue: "Runs gpoParser remote against the configured domain controller. The enrich mode and external database writes are not invoked.", Args: gpoRemoteArgs}},
+		{definition: Definition{IDValue: "gpoparser-remote", Credentials: modules.AnyCredential, NameValue: "GPO Remote Analysis", ToolValue: "gpoParser", SlugValue: "gpoparser-remote", Family: modules.ToolFamilyActiveDirectory, CategoryValue: modules.CategoryConfigurationAuditing, ProtocolValue: modules.ProtocolLDAP, Dependency: dependencies.GPOParser, Enabled: true, Approval: "reads LDAP and SYSVOL policy data from the configured domain controller", DescriptionValue: "Runs gpoParser remote against the configured domain controller. The enrich mode and external database writes are not invoked.", Args: gpoRemoteArgs}},
 		{definition: Definition{IDValue: "ghostspn-audit", Credentials: modules.PasswordOnly, NameValue: "Ghost SPN Audit", ToolValue: "ghostSPN", SlugValue: "ghostspn-audit", Family: modules.ToolFamilyActiveDirectory, CategoryValue: modules.CategorySecurityAuditing, ProtocolValue: modules.ProtocolLDAP, Dependency: dependencies.GhostSPN, Enabled: true, DescriptionValue: "Audits SPNs through the configured domain controller and stores ghostSPN JSON output. It does not reclassify ordinary SPNs as Kerberoastable findings.", Args: ghostSPNArgs}},
 		{definition: Definition{IDValue: "sccmsecrets-offline", NameValue: "SCCMSecrets Offline Artifact Analysis", ToolValue: "SCCMSecrets", SlugValue: "sccmsecrets-offline", Family: modules.ToolFamilySCCM, CategoryValue: modules.CategoryConfigurationAuditing, ProtocolValue: modules.ProtocolNA, Dependency: dependencies.SCCMSecrets, Enabled: false, Options: []string{"ARTIFACT"}, DescriptionValue: "Reserved for offline analysis of explicitly supplied SCCMSecrets output. Live policies/files workflows remain disabled because they can register or impersonate clients and retrieve protected deployment content.", Args: sccmOfflineArgs}},
 	}
@@ -279,7 +279,10 @@ func gpoLocalArgs(r *modules.Runtime, output string) []string {
 	return []string{"local", moduleOptionValue(r, "gpoparser-local", "SYSVOL"), moduleOptionValue(r, "gpoparser-local", "LDAP_EXPORT"), "-o", output}
 }
 func gpoRemoteArgs(r *modules.Runtime, output string) []string {
-	if r.CredentialKind() == modules.CredentialNTHash {
+	switch r.CredentialKind() {
+	case modules.CredentialKerberos:
+		return []string{"remote", "-s", r.DCName(), "-d", r.Domain, "-u", r.Username, "-k", "-o", output}
+	case modules.CredentialNTHash:
 		return []string{"remote", "-s", r.Target, "-d", r.Domain, "-u", r.Username, "-H", r.NTHash, "-o", output}
 	}
 	return []string{"remote", "-s", r.Target, "-d", r.Domain, "-u", r.Username, "-p", r.Password, "-o", output}
@@ -309,6 +312,11 @@ var _ modules.OptionDeclarer = Module{}
 var _ modules.ApprovalRequester = Module{}
 
 func bloodyADArgs(runtime *modules.Runtime, _ string) []string {
+	if runtime.CredentialKind() == modules.CredentialKerberos {
+		// The ticket comes from KRB5CCNAME; -H names the DC for its service
+		// principal and -i keeps the connection on its address.
+		return []string{"-H", runtime.DCName(), "-i", runtime.Target, "-d", runtime.Domain, "-u", runtime.Username, "-k", "get", "writable", "--detail"}
+	}
 	// bloodyAD takes an NT hash through -p as LMHASH:NTHASH.
 	credential := runtime.Password
 	if runtime.CredentialKind() == modules.CredentialNTHash {
@@ -320,7 +328,7 @@ func bloodyADArgs(runtime *modules.Runtime, _ string) []string {
 // CredentialKinds implements modules.CredentialSupporter.
 func (m Module) CredentialKinds() []modules.CredentialKind {
 	if m.definition.Credentials == nil {
-		return []modules.CredentialKind{modules.CredentialPassword, modules.CredentialNTHash}
+		return modules.AnyCredential
 	}
 	return m.definition.Credentials
 }

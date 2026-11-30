@@ -13,6 +13,9 @@ type Config struct {
 	// NTHash replaces Password when the operator logs in with an NT hash:
 	// 32 lower-case hex digits, set through ParseNTHash.
 	NTHash string
+	// CCache replaces Password when the operator logs in with a Kerberos
+	// ticket cache; DCHost and Krb5Config are filled in at startup for it.
+	CCache, DCHost, Krb5Config string
 	// InsecureSkipVerify skips LDAPS/StartTLS certificate verification. It is set
 	// only by the explicit operator flag and is never enabled by default.
 	InsecureSkipVerify bool

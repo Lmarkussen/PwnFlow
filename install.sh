@@ -397,7 +397,7 @@ ensure_project_build_tools() {
   local required_go actual_go="" go_output make_output make_line missing=() key value
   echo "Checking Go (required by go.mod) and Make (required by the documented build)."
   while read -r key value _; do [[ "$key" == go ]] && { required_go="$value"; break; }; done < go.mod
-  [[ -n "$required_go" ]] || required_go="1.22"
+  [[ -n "$required_go" ]] || required_go="1.23"
   if command -v go >/dev/null 2>&1; then
     go_output="$(go version 2>/dev/null)"; go_output="${go_output#* go}"
     actual_go="${go_output%% *}"; actual_go="${actual_go%.*}"

@@ -37,3 +37,23 @@ func TestNetExecLogsInWithTheHashWherePossible(t *testing.T) {
 		}
 	}
 }
+
+func TestNetExecKerberosUsesTheTicketCacheAndNamesTheKDC(t *testing.T) {
+	ResetCapabilities()
+	runtime := testRuntime()
+	runtime.Password, runtime.CCache, runtime.DCHost = "", "/tmp/user.ccache", "dc01.corp.example"
+	for _, id := range []string{"kerberoasting", "smb-shares"} {
+		args := findModule(t, id).CommandArgs(runtime)
+		if !slices.Contains(args, "-k") || !slices.Contains(args, "--use-kcache") || !containsPair(args, "--kdcHost", testTarget) || slices.Contains(args, "-p") || args[1] != testTarget {
+			t.Fatalf("%s: %v", id, args)
+		}
+		if strings.Count(strings.Join(args, " "), "--kdcHost") != 1 {
+			t.Fatalf("%s: --kdcHost repeated: %v", id, args)
+		}
+	}
+	for _, module := range TrustedDomainLDAPModules() {
+		if ok, _ := modules.SupportsCredential(module, runtime); ok {
+			t.Fatalf("%s accepts Kerberos across the trust", module.ID())
+		}
+	}
+}

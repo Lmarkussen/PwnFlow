@@ -487,14 +487,13 @@ func (m Module) commandArgs(runtime *modules.Runtime, runDirectory string) []str
 		}
 		return args
 	}
-	return []string{
-		"--dc", runtime.Target,
-		"--domain", runtime.Domain,
-		"--user", runtime.Username,
-		credentialFlag(runtime), runtime.Secret(),
-		"--output", filepath.Join(runDirectory, topologyOutput),
-		"--verbose",
+	args := []string{"--dc", runtime.DCName(), "--domain", runtime.Domain, "--user", runtime.Username}
+	if runtime.CredentialKind() == modules.CredentialKerberos {
+		args = append(args, "-k")
+	} else {
+		args = append(args, credentialFlag(runtime), runtime.Secret())
 	}
+	return append(args, "--output", filepath.Join(runDirectory, topologyOutput), "--verbose")
 }
 
 // CommandPreview implements modules.CommandPreviewProvider: the operator's
@@ -913,4 +912,4 @@ func credentialFlag(runtime *modules.Runtime) string {
 }
 
 // CredentialKinds: NetworkHound logs in with --password or --hashes.
-func (m Module) CredentialKinds() []modules.CredentialKind { return modules.PasswordOrHash }
+func (m Module) CredentialKinds() []modules.CredentialKind { return modules.AnyCredential }

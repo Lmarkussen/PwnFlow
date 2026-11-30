@@ -172,7 +172,7 @@ type directory interface {
 type searcher struct{ runtime *modules.Runtime }
 
 func (s searcher) Search(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
-	cfg := config.Config{Target: s.runtime.Target, Domain: s.runtime.Domain, Username: s.runtime.Username, Password: s.runtime.Password, NTHash: s.runtime.NTHash}
+	cfg := config.Config{Target: s.runtime.Target, Domain: s.runtime.Domain, Username: s.runtime.Username, Password: s.runtime.Password, NTHash: s.runtime.NTHash, CCache: s.runtime.CCache, DCHost: s.runtime.DCHost}
 	result, _, err := ldaptransport.Search(ctx, cfg, s.runtime.LDAPOptions, request)
 	return result, err
 }
@@ -531,5 +531,6 @@ func formatText(report Report) string {
 
 var _ modules.Module = Module{}
 
-// CredentialKinds: the LDAP reads bind with NTLM, from a password or NT hash.
-func (Module) CredentialKinds() []modules.CredentialKind { return modules.PasswordOrHash }
+// CredentialKinds: the LDAP reads bind with NTLM (password or NT hash) or
+// Kerberos (ticket cache).
+func (Module) CredentialKinds() []modules.CredentialKind { return modules.AnyCredential }

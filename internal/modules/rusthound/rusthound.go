@@ -90,7 +90,7 @@ func (Module) Prerequisites() []string {
 }
 func (Module) RequiredPrivileges() []string { return nil }
 func (Module) CredentialKinds() []modules.CredentialKind {
-	return modules.PasswordOrHash
+	return modules.AnyCredential
 }
 func (Module) OutputFile() string               { return logFile }
 func (Module) Sensitivity() modules.Sensitivity { return modules.SensitivitySensitive }
@@ -198,6 +198,12 @@ func commandArgsFor(runtime *modules.Runtime, output string, choice transport) [
 	switch choice {
 	case transportADWS:
 		args = append(args, "-t", "adws")
+	case transportKerberos:
+		// GSSAPI on 389; the service principal is the DC's host name.
+		args = append(args, "-k")
+		if runtime != nil && runtime.DCHost != "" {
+			args = append(args, "-f", runtime.DCHost)
+		}
 	case transportNTLM:
 		// No transport flag: LDAP on 389, authenticated with NTLM below.
 	default:
@@ -209,6 +215,8 @@ func commandArgsFor(runtime *modules.Runtime, output string, choice transport) [
 			args = append(args, "-u", username)
 		}
 		switch {
+		case runtime.CredentialKind() == modules.CredentialKerberos:
+			// The ticket comes from KRB5CCNAME.
 		case runtime.CredentialKind() == modules.CredentialNTHash:
 			args = append(args, "-H", runtime.NTHash)
 		case runtime.Password != "" && choice == transportNTLM:

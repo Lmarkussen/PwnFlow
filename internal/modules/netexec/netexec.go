@@ -577,6 +577,9 @@ func (m Module) commandArgs(runtime *modules.Runtime, ldaps bool) []string {
 			args = append(args, "-u", runtime.Username)
 		}
 		switch {
+		case protocol.password && protocol.hash && runtime.CredentialKind() == modules.CredentialKerberos:
+			// The ticket comes from KRB5CCNAME; the KDC is named below.
+			args = append(args, "-k", "--use-kcache")
 		case protocol.password && protocol.hash && runtime.CredentialKind() == modules.CredentialNTHash:
 			args = append(args, "-H", runtime.NTHash)
 		case protocol.password:
@@ -600,6 +603,10 @@ func (m Module) commandArgs(runtime *modules.Runtime, ldaps bool) []string {
 		// the domain's DNS cannot, and NetExec then logs in over LDAP, fails every
 		// ticket request and exits 0. The DC is the KDC, so it is named directly.
 		args = append(args, "--kdcHost", target)
+	} else if runtime.CredentialKind() == modules.CredentialKerberos && !m.definition.AnonymousValue && protocol.hash {
+		// The realm's KDC is the configured DC, named so NetExec need not
+		// resolve the realm.
+		args = append(args, "--kdcHost", runtime.Target)
 	}
 	if m.Protocol() == modules.ProtocolLDAP && !ldaps {
 		return args
@@ -1130,7 +1137,11 @@ func (m Module) CredentialKinds() []modules.CredentialKind {
 	if m.definition.AnonymousValue || !protocol.password {
 		return []modules.CredentialKind{modules.CredentialPassword, modules.CredentialNTHash}
 	}
+	if protocol.hash && !m.definition.TrustedDomainsValue {
+		return modules.AnyCredential
+	}
 	if protocol.hash {
+		// A trusted domain's DC is reached across the trust with NTLM.
 		return modules.PasswordOrHash
 	}
 	return modules.PasswordOnly

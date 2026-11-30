@@ -157,7 +157,7 @@ func (m Module) Prerequisites() []string {
 func (m Module) RequiredPrivileges() []string { return nil }
 
 // CredentialKinds: Certipy logs in with -p or -hashes.
-func (m Module) CredentialKinds() []modules.CredentialKind { return modules.PasswordOrHash }
+func (m Module) CredentialKinds() []modules.CredentialKind { return modules.AnyCredential }
 func (m Module) OutputFile() string {
 	return filepath.Join(outputFolder, m.definition.SlugValue+".log")
 }
@@ -302,6 +302,10 @@ func (m Module) commandArgs(runtime *modules.Runtime, prefix string, ldaps bool)
 			args = append(args, "-u", identity)
 		}
 		switch {
+		case runtime.CredentialKind() == modules.CredentialKerberos:
+			// The ticket comes from KRB5CCNAME; the target names the DC's
+			// service principal while -dc-ip keeps the connection on its address.
+			args = append(args, "-k", "-no-pass", "-target", runtime.DCName())
 		case runtime.CredentialKind() == modules.CredentialNTHash:
 			args = append(args, "-hashes", runtime.LMNTHash())
 		case runtime.Password != "":

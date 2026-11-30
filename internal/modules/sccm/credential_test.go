@@ -17,3 +17,12 @@ func TestSCCMHunterHashLogin(t *testing.T) {
 		t.Fatal("preview shows the hash")
 	}
 }
+
+func TestSCCMHunterKerberosLogin(t *testing.T) {
+	runtime := testRuntime(t, nil)
+	runtime.Password, runtime.CCache, runtime.DCHost = "", "/tmp/user.ccache", "dc01.corp.example"
+	args := strings.Join(SCCMHunter{}.commandArgs(runtime, nil), " ")
+	if !strings.Contains(args, "-k -no-pass") || !strings.Contains(args, "-dc-ip dc01.corp.example") {
+		t.Fatalf("args %s", args)
+	}
+}

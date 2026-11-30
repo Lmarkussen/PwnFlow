@@ -16,6 +16,7 @@ import (
 	"github.com/pwnflow/pwnflow/internal/config"
 	"github.com/pwnflow/pwnflow/internal/dependencies"
 	findingengine "github.com/pwnflow/pwnflow/internal/findings"
+	"github.com/pwnflow/pwnflow/internal/kerberos"
 	"github.com/pwnflow/pwnflow/internal/ldaptransport"
 	"github.com/pwnflow/pwnflow/internal/password"
 	"github.com/pwnflow/pwnflow/internal/preflight"
@@ -128,6 +129,8 @@ func main() {
 	username := flag.String("username", "", "username")
 	passwordFlag := flag.String("password", "", "password (avoid on shared systems)")
 	hashFlag := flag.String("hash", "", "log in with the account's NT hash instead of a password (NT, :NT or LM:NT); not combined with --password")
+	kerberosFlag := flag.Bool("kerberos", false, "log in with a Kerberos ticket cache (KRB5CCNAME, or --ccache)")
+	ccacheFlag := flag.String("ccache", "", "Kerberos ticket cache file to log in with; implies --kerberos")
 	insecureSkipVerify := flag.Bool("insecure-skip-verify", false, "skip LDAPS/StartTLS certificate verification (only when the target certificate cannot be validated)")
 	flushDB := flag.Bool("flushdb", false, "Clear previous database assessment records before starting; preserve raw evidence")
 	resetFindings := flag.Bool("reset-findings", false, "remove derived Findings history for this assessment; original artifacts remain")
@@ -207,8 +210,17 @@ func main() {
 		passwordProvided = passwordProvided || f.Name == "password"
 		hashProvided = hashProvided || f.Name == "hash"
 	})
-	if passwordProvided && hashProvided {
-		fail(errors.New("--password and --hash cannot be combined; give one credential"))
+	useKerberos := *kerberosFlag || strings.TrimSpace(*ccacheFlag) != ""
+	if (passwordProvided && hashProvided) || (useKerberos && (passwordProvided || hashProvided)) {
+		fail(errors.New("--password, --hash and --kerberos/--ccache cannot be combined; give one credential"))
+	}
+	ccachePath := ""
+	if useKerberos {
+		path, err := kerberos.CCachePath(*ccacheFlag)
+		if err != nil {
+			fail(fmt.Errorf("--kerberos: %w", err))
+		}
+		ccachePath = path
 	}
 	ntHash := ""
 	if hashProvided {
@@ -283,7 +295,7 @@ func main() {
 			}
 		}
 	}
-	if !passwordProvided && !hashProvided {
+	if !passwordProvided && !hashProvided && !useKerberos {
 		if !term.IsTerminal(int(os.Stdin.Fd())) {
 			fmt.Fprintln(os.Stderr, "password input requires an interactive terminal")
 			os.Exit(2)
@@ -298,7 +310,7 @@ func main() {
 			fail(err)
 		}
 	}
-	if passwordValue == "" && ntHash == "" {
+	if passwordValue == "" && ntHash == "" && ccachePath == "" {
 		fail(errors.New("password cannot be empty"))
 	}
 	moduleOptions, err := config.ParseModuleOptions(moduleOptionsFlag)
@@ -315,6 +327,7 @@ func main() {
 		fail(err)
 	}
 	cfg.NTHash = ntHash
+	cfg.CCache = ccachePath
 	cfg.InsecureSkipVerify = *insecureSkipVerify
 	cfg.ModuleOptions = moduleOptions
 	if *reanalyzeLatest {
@@ -347,6 +360,17 @@ func main() {
 	}
 	if _, err := dependencies.ConfigureNetExecHome(); err != nil {
 		fmt.Fprintf(os.Stderr, "[!] %v; NetExec keeps its default state directory\n", err)
+	}
+	if cfg.CCache != "" {
+		session, err := kerberos.Prepare(ctx, cfg.CCache, cfg.Username, cfg.Domain, cfg.Target, filepath.Join(cfg.ResultsRoot(), ".kerberos"))
+		if err != nil {
+			fail(fmt.Errorf("Kerberos login: %w", err))
+		}
+		if err := session.Export(); err != nil {
+			fail(err)
+		}
+		cfg.DCHost, cfg.Krb5Config = session.DCHost, session.Krb5Config
+		fmt.Fprintf(os.Stderr, "[i] Kerberos: %s, TGT valid until %s, domain controller %s, configuration %s\n", session.Principal, session.Expires.Local().Format("2006-01-02 15:04"), session.DCHost, session.Krb5Config)
 	}
 	trustIn, trustOut := trustTerminal()
 	ldapOptions := trustOptions(cfg, trustIn, trustOut)

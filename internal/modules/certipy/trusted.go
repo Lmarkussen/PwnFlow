@@ -133,3 +133,6 @@ func (m TrustedDiscovery) Run(ctx context.Context, runtime *modules.Runtime, sin
 	}
 	return nil
 }
+
+// CredentialKinds: a trusted domain's DC is reached across the trust with NTLM.
+func (TrustedDiscovery) CredentialKinds() []modules.CredentialKind { return modules.PasswordOrHash }

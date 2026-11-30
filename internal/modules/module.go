@@ -304,8 +304,14 @@ type Runtime struct {
 	Target, Domain, Username, Password, ResultsRoot string
 	// NTHash is the account's NT hash (32 lower-case hex digits) when the
 	// operator logs in with a hash instead of a password. Exactly one of
-	// Password and NTHash is set; see CredentialKind.
+	// Password, NTHash and CCache is set; see CredentialKind.
 	NTHash string
+	// CCache is the Kerberos ticket cache the account logs in with. KRB5CCNAME
+	// and KRB5_CONFIG are exported for the tools when it is set.
+	CCache string
+	// DCHost is the domain controller's DNS host name. Kerberos needs it for
+	// the service principal; it is read from the DC's root DSE at startup.
+	DCHost string
 	// AutomaticBatch distinguishes the curated automatic workflow from a manual
 	// module run. A missing NETWORKS option must never trigger discovery.
 	AutomaticBatch bool
@@ -507,6 +513,7 @@ type CredentialKind string
 const (
 	CredentialPassword CredentialKind = "password"
 	CredentialNTHash   CredentialKind = "nt-hash"
+	CredentialKerberos CredentialKind = "kerberos"
 )
 
 // Label is the kind as an operator reads it.
@@ -514,14 +521,21 @@ func (k CredentialKind) Label() string {
 	switch k {
 	case CredentialNTHash:
 		return "NT hash"
+	case CredentialKerberos:
+		return "Kerberos ticket"
 	}
 	return "password"
 }
 
 // CredentialKind reports the credential the runtime carries.
 func (r *Runtime) CredentialKind() CredentialKind {
-	if r != nil && r.NTHash != "" && r.Password == "" {
+	switch {
+	case r == nil || r.Password != "":
+		return CredentialPassword
+	case r.NTHash != "":
 		return CredentialNTHash
+	case r.CCache != "":
+		return CredentialKerberos
 	}
 	return CredentialPassword
 }
@@ -561,6 +575,21 @@ var PasswordOnly = []CredentialKind{CredentialPassword}
 // or an NT hash.
 var PasswordOrHash = []CredentialKind{CredentialPassword, CredentialNTHash}
 
+// AnyCredential is the CredentialKinds answer of a tool that takes a password,
+// an NT hash or a Kerberos ticket.
+var AnyCredential = []CredentialKind{CredentialPassword, CredentialNTHash, CredentialKerberos}
+
+// DCName is the DC's host name when known (Kerberos), else its address.
+func (r *Runtime) DCName() string {
+	if r != nil && r.DCHost != "" {
+		return r.DCHost
+	}
+	if r == nil {
+		return ""
+	}
+	return r.Target
+}
+
 // SupportsCredential reports whether module can authenticate with the
 // runtime's credential, and if not, why.
 func SupportsCredential(module Module, runtime *Runtime) (bool, string) {
@@ -574,5 +603,9 @@ func SupportsCredential(module Module, runtime *Runtime) (bool, string) {
 			return true, ""
 		}
 	}
-	return false, "the tool cannot log in with an " + kind.Label()
+	article := "a "
+	if kind == CredentialNTHash {
+		article = "an "
+	}
+	return false, "the tool cannot log in with " + article + kind.Label()
 }

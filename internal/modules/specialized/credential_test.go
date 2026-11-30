@@ -31,3 +31,20 @@ func TestSpecializedHashLogin(t *testing.T) {
 		}
 	}
 }
+
+func TestSpecializedKerberosLogin(t *testing.T) {
+	runtime := &modules.Runtime{Target: "198.51.100.10", Domain: "corp.example", Username: "audituser", CCache: "/tmp/user.ccache", DCHost: "dc01.corp.example"}
+	want := map[string]string{"bloodyad-writable": "-H dc01.corp.example -i 198.51.100.10", "gpoparser-remote": "-s dc01.corp.example"}
+	for _, module := range Modules() {
+		ok, _ := modules.SupportsCredential(module, runtime)
+		if expected, listed := want[module.ID()]; listed {
+			args := strings.Join(module.definition.Args(runtime, "out"), " ")
+			if !ok || !strings.Contains(args, expected) || !strings.Contains(args, " -k") || strings.Contains(args, " -p ") {
+				t.Fatalf("%s: supported=%v args=%s", module.ID(), ok, args)
+			}
+		}
+		if (module.ID() == "mssqlrelay-check" || module.ID() == "ghostspn-audit") && ok {
+			t.Fatalf("%s claims Kerberos support", module.ID())
+		}
+	}
+}
