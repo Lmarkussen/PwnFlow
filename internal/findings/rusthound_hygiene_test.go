@@ -344,3 +344,26 @@ func TestHygieneIgnoresUncollectedTrustedDomain(t *testing.T) {
 		t.Fatalf("contradictory 'no trusts' finding: %+v", got)
 	}
 }
+
+// A trusted domain's own collection, analyzed with the collection that holds
+// its placeholder, keeps its observed configuration whichever is read last.
+func TestHygieneCollectedDomainWinsOverPlaceholder(t *testing.T) {
+	partner := map[string]any{
+		"ObjectIdentifier": "S-1-5-21-7-7-7",
+		"Properties":       map[string]any{"name": "PARTNER.EXAMPLE", "domain": "PARTNER.EXAMPLE", "collected": true, "lockoutthreshold": 5, "pwdproperties": 1},
+		"Trusts": []any{
+			map[string]any{"TargetDomainName": "CORP.EXAMPLE", "TargetDomainSid": hygieneDomainSID, "TrustDirection": "Bidirectional", "TrustType": "Forest", "IsTransitive": true, "TrustAttributes": trustForestTransitive},
+		},
+		"Aces": []any{},
+	}
+	stub := map[string]any{
+		"ObjectIdentifier": "S-1-5-21-7-7-7",
+		"Properties":       map[string]any{"name": "PARTNER.EXAMPLE", "domain": "PARTNER.EXAMPLE", "collected": false, "lockoutthreshold": 0, "pwdproperties": 0},
+		"Trusts":           []any{},
+		"Aces":             []any{},
+	}
+	inputs := analyzeHygiene(t, writeHygieneCollection(t, nil, nil, nil, []map[string]any{partner, stub}))
+	if got := findingsOfType(inputs, "ad_trust_observed"); len(got) != 1 || got[0].AffectedObject != "PARTNER.EXAMPLE" {
+		t.Fatalf("collected trusted domain was replaced by its placeholder: %+v", got)
+	}
+}

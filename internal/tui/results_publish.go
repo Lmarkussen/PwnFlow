@@ -243,6 +243,11 @@ func publicationSources(execution publicationExecution, root string) []string {
 				if !strings.HasPrefix(entry.Name(), prefix) && !isRustHound {
 					continue
 				}
+				// A trusted-domain RustHound run shares the folder; its run
+				// directories carry the -trusts suffix its log name carries.
+				if isRustHound && strings.HasSuffix(entry.Name(), "-trusts") != strings.HasSuffix(prefix, "-trusts-") {
+					continue
+				}
 				path := filepath.Join(artifactRoot, entry.Name())
 				if execution.Finished.IsZero() || !entryTimeNear(path, execution.Started, execution.Finished) {
 					continue

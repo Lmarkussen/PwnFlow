@@ -84,7 +84,7 @@ its source module started after it was last seen, or when its source module is
 no longer registered. Presentation (Findings view, Critical projection,
 report) leaves such Findings out by default; the rows themselves are kept.
 
-The automatic enumeration plan is an explicit, protected list of 50 modules.
+The automatic enumeration plan is an explicit, protected list of 51 modules.
 GhostSPN is the additive audit immediately after Kerberoasting. The plan is
 separate from manually selected modules and from offline artifact analysis;
 `--reanalyze-latest` analyzes retained supported artifacts and never starts a

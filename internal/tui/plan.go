@@ -63,7 +63,9 @@ var defaultEnumerationModuleIDs = []string{
 	// One unfiltered Certipy find carries every CA, template and ESC
 	// classification the -enabled and -vulnerable views report.
 	"certipy-adcs-discovery",
-	"rusthound-ce", "sccmhunter", "pxethief",
+	// The trusted-domain collection follows every inbound or bidirectional
+	// trust; TRUSTED_DOMAINS narrows it or turns it off.
+	"rusthound-ce", "rusthound-ce-trusts", "sccmhunter", "pxethief",
 	"networkhound-topology", "networkhound-scope-validation", "relayking-target-assessment", "relayking-domain-audit",
 	// gpoParser reads security templates only; the registry settings module
 	// adds Administrative Templates and preference registry items.

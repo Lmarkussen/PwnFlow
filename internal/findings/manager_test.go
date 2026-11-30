@@ -214,6 +214,30 @@ func TestDiscoverArtifactAtSelectsCompletedRustHoundRun(t *testing.T) {
 	}
 }
 
+// The trusted-domain collection can start in the second the assessed domain's
+// collection finishes; each execution must still get its own run directory.
+func TestDiscoverArtifactAtSeparatesTrustedDomainRuns(t *testing.T) {
+	root := t.TempDir()
+	artifacts := filepath.Join(root, "RustHoundCE", "artifacts")
+	for _, name := range []string{"20261130-143757", "20261130-143759-trusts"} {
+		if err := os.MkdirAll(filepath.Join(artifacts, name), 0750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	completed := time.Date(2026, 11, 30, 14, 37, 59, 0, time.Local)
+	for log, want := range map[string]string{"rusthound-ce.log": "20261130-143757", "rusthound-ce-trusts.log": "20261130-143759-trusts"} {
+		output := filepath.Join(root, "RustHoundCE", log)
+		if err := os.WriteFile(output, []byte("complete"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, at := range []time.Time{completed, {}} {
+			if got := DiscoverArtifactAt("RustHound-CE", output, at); got != filepath.Join(artifacts, want) {
+				t.Fatalf("%s at %v: artifact=%q want %q", log, at, got, want)
+			}
+		}
+	}
+}
+
 func TestDiscoverArtifactAssociatesCertipyModuleWithExecutionLog(t *testing.T) {
 	root := t.TempDir()
 	certipyRoot := filepath.Join(root, "Enumeration", "Certipy")

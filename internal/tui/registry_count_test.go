@@ -27,6 +27,7 @@ func fullRegistry() []modules.Module {
 		}
 	}
 	registry.Register(rusthound.Module{})
+	registry.Register(rusthound.TrustedDomains{})
 	registry.Register(trustinventory.Module{})
 	registry.Register(directorysettings.Module{})
 	for _, module := range certipy.EnumerationModules() {
