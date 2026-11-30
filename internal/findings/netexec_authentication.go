@@ -62,6 +62,11 @@ func AnalyzeNetExecAuthentication(ctx context.Context, artifactPath string, asse
 			continue
 		}
 		principal := strings.TrimSpace(strings.SplitN(match[5], ":", 2)[0])
+		// A Kerberos login prints "DOMAIN\user from ccache" instead of the
+		// credential after a colon.
+		if index := strings.Index(principal, " from ccache"); index >= 0 {
+			principal = strings.TrimSpace(principal[:index])
+		}
 		// A null session prints "DOMAIN\:" with no account, and status lines
 		// such as "[+] Dumping password info for domain: X" are not logins.
 		if principal == "" || strings.HasSuffix(principal, `\`) || strings.ContainsAny(principal, " \t") {

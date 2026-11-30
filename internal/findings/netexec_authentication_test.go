@@ -79,3 +79,26 @@ func TestAnalyzeNetExecAuthenticationIgnoresFailuresAndUnrelatedMarkers(t *testi
 		t.Fatalf("negative records=%d, want zero", len(inputs))
 	}
 }
+
+func TestNetExecKerberosLoginLinesAreAuthentications(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "transcript.txt")
+	content := "SMB                      192.0.2.10      445    DC01             [+] corp.example\\audituser from ccache \n" +
+		"SMB                      192.0.2.11      445    SRV01            [+] corp.example\\audituser from ccache (Pwn3d!)\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inputs, err := AnalyzeNetExecAuthentication(context.Background(), path, 1, 2, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	types := map[string]int{}
+	for _, input := range inputs {
+		types[input.FindingType]++
+		if strings.Contains(input.EvidenceJSON, "ccache") {
+			t.Fatalf("principal kept the ccache marker: %s", input.EvidenceJSON)
+		}
+	}
+	if types["netexec_auth_success"] != 2 || types["netexec_privileged_access"] != 1 {
+		t.Fatalf("got %v", types)
+	}
+}

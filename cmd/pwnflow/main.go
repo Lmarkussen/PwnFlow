@@ -131,6 +131,8 @@ func main() {
 	hashFlag := flag.String("hash", "", "log in with the account's NT hash instead of a password (NT, :NT or LM:NT); not combined with --password")
 	kerberosFlag := flag.Bool("kerberos", false, "log in with a Kerberos ticket cache (KRB5CCNAME, or --ccache)")
 	ccacheFlag := flag.String("ccache", "", "Kerberos ticket cache file to log in with; implies --kerberos")
+	pfxFlag := flag.String("pfx", "", "log in with a certificate (PFX/P12): a TGT is obtained through PKINIT and used as a Kerberos login")
+	pfxPassFlag := flag.String("pfx-pass", "", "password protecting the --pfx file, if any")
 	insecureSkipVerify := flag.Bool("insecure-skip-verify", false, "skip LDAPS/StartTLS certificate verification (only when the target certificate cannot be validated)")
 	flushDB := flag.Bool("flushdb", false, "Clear previous database assessment records before starting; preserve raw evidence")
 	resetFindings := flag.Bool("reset-findings", false, "remove derived Findings history for this assessment; original artifacts remain")
@@ -210,9 +212,16 @@ func main() {
 		passwordProvided = passwordProvided || f.Name == "password"
 		hashProvided = hashProvided || f.Name == "hash"
 	})
+	useCertificate := strings.TrimSpace(*pfxFlag) != ""
 	useKerberos := *kerberosFlag || strings.TrimSpace(*ccacheFlag) != ""
-	if (passwordProvided && hashProvided) || (useKerberos && (passwordProvided || hashProvided)) {
-		fail(errors.New("--password, --hash and --kerberos/--ccache cannot be combined; give one credential"))
+	given := 0
+	for _, used := range []bool{passwordProvided, hashProvided, useKerberos, useCertificate} {
+		if used {
+			given++
+		}
+	}
+	if given > 1 {
+		fail(errors.New("--password, --hash, --kerberos/--ccache and --pfx cannot be combined; give one credential"))
 	}
 	ccachePath := ""
 	if useKerberos {
@@ -295,7 +304,7 @@ func main() {
 			}
 		}
 	}
-	if !passwordProvided && !hashProvided && !useKerberos {
+	if !passwordProvided && !hashProvided && !useKerberos && !useCertificate {
 		if !term.IsTerminal(int(os.Stdin.Fd())) {
 			fmt.Fprintln(os.Stderr, "password input requires an interactive terminal")
 			os.Exit(2)
@@ -310,7 +319,7 @@ func main() {
 			fail(err)
 		}
 	}
-	if passwordValue == "" && ntHash == "" && ccachePath == "" {
+	if passwordValue == "" && ntHash == "" && ccachePath == "" && !useCertificate {
 		fail(errors.New("password cannot be empty"))
 	}
 	moduleOptions, err := config.ParseModuleOptions(moduleOptionsFlag)
@@ -360,6 +369,22 @@ func main() {
 	}
 	if _, err := dependencies.ConfigureNetExecHome(); err != nil {
 		fmt.Fprintf(os.Stderr, "[!] %v; NetExec keeps its default state directory\n", err)
+	}
+	if useCertificate {
+		certipy := dependencies.DefaultRegistry().CheckOne(ctx, dependencies.Certipy)
+		path := certipy.Detail
+		if path == "" {
+			path = certipy.FoundExecutable
+		}
+		if !certipy.Available || path == "" {
+			fail(fmt.Errorf("--pfx needs Certipy for PKINIT: %s", certipy.Detail))
+		}
+		cache, err := kerberos.FromCertificate(ctx, path, *pfxFlag, *pfxPassFlag, cfg.Username, cfg.Domain, cfg.Target, filepath.Join(cfg.ResultsRoot(), ".kerberos"))
+		if err != nil {
+			fail(fmt.Errorf("certificate login: %w", err))
+		}
+		fmt.Fprintf(os.Stderr, "[i] Certificate: PKINIT TGT obtained (NT hash not requested); continuing as a Kerberos login\n")
+		cfg.CCache = cache
 	}
 	if cfg.CCache != "" {
 		session, err := kerberos.Prepare(ctx, cfg.CCache, cfg.Username, cfg.Domain, cfg.Target, filepath.Join(cfg.ResultsRoot(), ".kerberos"))

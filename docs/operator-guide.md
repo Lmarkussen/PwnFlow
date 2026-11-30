@@ -40,6 +40,16 @@ the smbclient-based GPO evidence and registry-policy reads (smbclient does not
 take the ticket cache), GhostSPN, the MSSQL tools, the NetExec SSH, FTP and VNC
 checks, and the trusted-domain modules, which reach the other forest with NTLM.
 
+### Logging in with a certificate
+
+`--pfx FILE` (with `--pfx-pass` when the file is protected) logs in with a
+certificate: at startup PwnFlow runs `certipy auth -no-hash` against the DC to
+obtain a TGT through PKINIT, writes it under `results/<domain>/.kerberos/`, and
+continues exactly as a `--kerberos` login with that ticket - the same checks, the
+same tools, the same exclusions. The account's NT hash is not requested. PKINIT
+needs a domain controller with a certificate for Kerberos authentication; when
+the DC cannot do PKINIT, startup stops with Certipy's error.
+
 ## Security model
 
 Passwords are read from a hidden terminal prompt, are never stored in SQLite or result metadata, and are redacted from command previews and credential-option arguments written to execution logs. Retained tool output remains evidence and may intentionally contain recovered material in the authorized original Finding/evidence views. NetExec currently requires its password argument for this operation; this unavoidable process-inspection limitation is documented here and the command is never passed through a shell. Use an isolated assessment host and restrict process visibility.
