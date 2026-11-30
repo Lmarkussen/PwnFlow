@@ -80,6 +80,8 @@ func (SCCMHunter) commandArgs(runtime *modules.Runtime, transport []string) []st
 			args = append(args, "-u", username)
 		}
 		switch {
+		case runtime.CredentialKind() == modules.CredentialKerberos:
+			args = append(args, "-k", "-no-pass")
 		case runtime.CredentialKind() == modules.CredentialNTHash:
 			args = append(args, "-hashes", runtime.LMNTHash())
 		case runtime.Password != "":
@@ -88,7 +90,9 @@ func (SCCMHunter) commandArgs(runtime *modules.Runtime, transport []string) []st
 		if domain := strings.TrimSpace(runtime.Domain); domain != "" {
 			args = append(args, "-d", domain)
 		}
-		if target := strings.TrimSpace(runtime.Target); target != "" {
+		// Under Kerberos the DC is named by host name: SCCMhunter derives the
+		// LDAP service principal from it.
+		if target := strings.TrimSpace(runtime.DCName()); target != "" {
 			args = append(args, "-dc-ip", target)
 		}
 	}
@@ -340,4 +344,4 @@ func runCaptured(ctx context.Context, program string, args []string, directory, 
 }
 
 // CredentialKinds: SCCMhunter find logs in with -p or -hashes.
-func (SCCMHunter) CredentialKinds() []modules.CredentialKind { return modules.PasswordOrHash }
+func (SCCMHunter) CredentialKinds() []modules.CredentialKind { return modules.AnyCredential }

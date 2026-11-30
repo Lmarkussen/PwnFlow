@@ -138,6 +138,8 @@ func printFullHelp(w io.Writer) {
 		{"--username USER", "Authentication username"},
 		{"--password PASSWORD", "Password; avoid exposing credentials in shell history or shared systems"},
 		{"--hash NTHASH", "Log in with the account's NT hash (NT, :NT or LM:NT) instead of a password"},
+		{"--kerberos", "Log in with the Kerberos ticket cache in KRB5CCNAME"},
+		{"--ccache FILE", "Log in with this Kerberos ticket cache (implies --kerberos)"},
 	})
 	printCLIOptions(w, theme, width, "TRANSPORT", []cliHelpOption{
 		{"--insecure-skip-verify", "Skip LDAPS/StartTLS certificate verification; use only when the target certificate cannot be validated"},

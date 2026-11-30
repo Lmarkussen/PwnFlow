@@ -487,7 +487,7 @@ func TestInstallerRejectsOldGoWithoutReplacingIt(t *testing.T) {
 	writeExecutable(t, bin, "dpkg-query", `printf '%s\n' 'install ok installed'`)
 	writeFailingPackageManagerMocks(t, bin)
 	output, err := runInstaller(t, bin)
-	if err == nil || !strings.Contains(output, "Go 1.21 is installed but PwnFlow requires Go 1.22 or newer") {
+	if err == nil || !strings.Contains(output, "Go 1.21 is installed but PwnFlow requires Go 1.23.0 or newer") {
 		t.Fatalf("old Go was not rejected: err=%v\n%s", err, output)
 	}
 	if strings.Contains(output, "apt-should-not-run") {

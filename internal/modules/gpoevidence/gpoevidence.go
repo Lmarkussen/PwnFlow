@@ -726,7 +726,7 @@ func domainDN(domain string) string {
 	return strings.Join(out, ",")
 }
 func ldapConfig(runtime *modules.Runtime) config.Config {
-	return config.Config{Target: runtime.Target, Domain: runtime.Domain, Username: runtime.Username, Password: runtime.Password, NTHash: runtime.NTHash}
+	return config.Config{Target: runtime.Target, Domain: runtime.Domain, Username: runtime.Username, Password: runtime.Password, NTHash: runtime.NTHash, CCache: runtime.CCache, DCHost: runtime.DCHost}
 }
 func writeJSON(path string, value any) error {
 	data, err := json.MarshalIndent(value, "", "  ")
@@ -802,7 +802,9 @@ func smbAuthArgs(runtime *modules.Runtime, args ...string) []string {
 	return args
 }
 
-// CredentialKinds: the LDAP reads and smbclient accept a password or NT hash.
+// CredentialKinds: smbclient reads SYSVOL with a password or NT hash; its
+// Kerberos login does not take PwnFlow's ticket cache, so a Kerberos session
+// skips these modules.
 func (Module) CredentialKinds() []modules.CredentialKind { return modules.PasswordOrHash }
 
 // CredentialKinds: as Module.

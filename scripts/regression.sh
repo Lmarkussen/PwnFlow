@@ -16,6 +16,7 @@
 # Env file (shell syntax):
 #   PWNFLOW_DC_IP=...  PWNFLOW_DOMAIN=...  PWNFLOW_USERNAME=...  PWNFLOW_PASSWORD=...
 #   PWNFLOW_HASH=...   (optional, an NT hash used instead of PWNFLOW_PASSWORD)
+#   PWNFLOW_CCACHE=... (optional, a Kerberos ticket cache used instead of either)
 #   PWNFLOW_INSECURE_SKIP_VERIFY=1   (optional)
 #   PWNFLOW_EXTRA_PATH=...           (optional, prepended to PATH for the tools)
 #   PWNFLOW_MODULE_OPTIONS='id.KEY=VALUE ...'  (optional, one --module-options each)
@@ -127,12 +128,14 @@ run() {
   # shellcheck disable=SC1090
   source "$env"
   : "${PWNFLOW_DC_IP:?} ${PWNFLOW_DOMAIN:?} ${PWNFLOW_USERNAME:?}"
-  [[ -n "${PWNFLOW_PASSWORD:-}${PWNFLOW_HASH:-}" ]] || die "PWNFLOW_PASSWORD or PWNFLOW_HASH is required"
+  [[ -n "${PWNFLOW_PASSWORD:-}${PWNFLOW_HASH:-}${PWNFLOW_CCACHE:-}" ]] || die "PWNFLOW_PASSWORD, PWNFLOW_HASH or PWNFLOW_CCACHE is required"
   local root session="pwnflow-regression" since screen deadline
   root="$(cd "$(dirname "$0")/.." && pwd)"
   make -C "$root" build >/dev/null
   local args=(--dc-ip "$PWNFLOW_DC_IP" --domain "$PWNFLOW_DOMAIN" --username "$PWNFLOW_USERNAME")
-  if [[ -n "${PWNFLOW_HASH:-}" ]]; then
+  if [[ -n "${PWNFLOW_CCACHE:-}" ]]; then
+    args+=(--ccache "$PWNFLOW_CCACHE")
+  elif [[ -n "${PWNFLOW_HASH:-}" ]]; then
     args+=(--hash "$PWNFLOW_HASH")
   else
     args+=(--password "$PWNFLOW_PASSWORD")

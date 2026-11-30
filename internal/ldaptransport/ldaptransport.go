@@ -21,10 +21,13 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/go-ldap/ldap/v3/gssapi"
+	"github.com/jcmturner/gokrb5/v8/iana/flags"
 	"github.com/pwnflow/pwnflow/internal/config"
 )
 
@@ -251,6 +254,13 @@ func openClient(ctx context.Context, cfg config.Config, options Options, verific
 			return nil, wrapTLSFailure(err, verification.serverName, cfg.Target)
 		}
 	}
+	if cfg.CCache != "" {
+		if err := kerberosBind(client, cfg); err != nil {
+			client.Close()
+			return nil, err
+		}
+		return client, nil
+	}
 	if transport == LDAP {
 		if err := ntlmBind(client, cfg); err != nil {
 			client.Close()
@@ -405,6 +415,27 @@ type ldapBinder interface {
 	Bind(username, password string) error
 }
 
+// kerberosBind authenticates with the operator's ticket cache through
+// SASL/GSSAPI, for the DC's LDAP service principal. The realm's KDC comes from
+// the krb5.conf prepared at startup.
+func kerberosBind(client *ldap.Conn, cfg config.Config) error {
+	if cfg.DCHost == "" {
+		return fmt.Errorf("Kerberos needs the domain controller's host name")
+	}
+	krb5Config := cfg.Krb5Config
+	if krb5Config == "" {
+		// Modules build their config from the runtime; startup exported it.
+		krb5Config = os.Getenv("KRB5_CONFIG")
+	}
+	gss, err := gssapi.NewClientFromCCache(cfg.CCache, krb5Config)
+	if err != nil {
+		return fmt.Errorf("load the Kerberos ticket cache: %w", err)
+	}
+	defer gss.Close()
+	// Active Directory expects mutual authentication on a SASL/GSSAPI bind.
+	return client.GSSAPIBindRequestWithAPOptions(gss, &ldap.GSSAPIBindRequest{ServicePrincipalName: "ldap/" + cfg.DCHost}, []int{flags.APOptionMutualRequired})
+}
+
 // ntlmBind authenticates with the password, or with the NT hash when the
 // operator logs in with one.
 func ntlmBind(binder ldapBinder, cfg config.Config) error {
@@ -442,6 +473,9 @@ func (b SystemBinder) Bind(ctx context.Context, cfg config.Config, transport Tra
 		if err := client.StartTLS(verification.config); err != nil {
 			return wrapTLSFailure(err, verification.serverName, cfg.Target)
 		}
+	}
+	if cfg.CCache != "" {
+		return kerberosBind(client, cfg)
 	}
 	if transport == LDAP {
 		// Plain LDAP is not integrity protected, so the password never leaves the

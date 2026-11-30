@@ -18,3 +18,12 @@ func TestNetworkHoundHashLogin(t *testing.T) {
 		t.Fatal("preview shows the hash")
 	}
 }
+
+func TestNetworkHoundKerberosLogin(t *testing.T) {
+	runtime := runtimeWith(t, nil)
+	runtime.Password, runtime.CCache, runtime.DCHost = "", "/tmp/user.ccache", "dc01.corp.example"
+	args := strings.Join(module(t, "networkhound-topology").CommandArgs(runtime), " ")
+	if !strings.Contains(args, "--dc dc01.corp.example") || !strings.Contains(args, " -k") || strings.Contains(args, "--password") {
+		t.Fatalf("args %s", args)
+	}
+}

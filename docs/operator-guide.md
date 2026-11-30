@@ -18,6 +18,28 @@ NetExec SSH, FTP and VNC checks - is left out of Default Enumeration and skipped
 when run by hand, with the reason. The hash is scrubbed from previews, logs and
 records like a password.
 
+### Logging in with a Kerberos ticket
+
+`--kerberos` logs in with the ticket cache in `KRB5CCNAME`; `--ccache FILE`
+names one directly. Neither combines with `--password` or `--hash`. At startup
+PwnFlow checks that the cache belongs to `--username` in the `--domain` realm and
+holds an unexpired TGT, reads the domain controller's host name from its root
+DSE, and requires that name to resolve on this host - Kerberos service
+principals are host names. If it does not resolve, startup stops and prints the
+line to add, for example to `/etc/hosts`. Unless `KRB5_CONFIG` is already set,
+PwnFlow writes a `krb5.conf` under `results/<domain>/.kerberos/` that sends the
+realm to the DC's address, and exports `KRB5CCNAME` and `KRB5_CONFIG` for the
+tools.
+
+NetExec runs with `-k --use-kcache --kdcHost <DC>`, RustHound-CE with `-k -f
+<DC host>`, Certipy with `-k -no-pass -target <DC host>`, SCCMhunter with `-k
+-no-pass`, NetworkHound, gpoParser and bloodyAD with `-k` against the DC host,
+RelayKing with `-k --no-pass`, and PwnFlow's own LDAP reads bind with
+SASL/GSSAPI. Modules that cannot use the ticket are left out with the reason:
+the smbclient-based GPO evidence and registry-policy reads (smbclient does not
+take the ticket cache), GhostSPN, the MSSQL tools, the NetExec SSH, FTP and VNC
+checks, and the trusted-domain modules, which reach the other forest with NTLM.
+
 ## Security model
 
 Passwords are read from a hidden terminal prompt, are never stored in SQLite or result metadata, and are redacted from command previews and credential-option arguments written to execution logs. Retained tool output remains evidence and may intentionally contain recovered material in the authorized original Finding/evidence views. NetExec currently requires its password argument for this operation; this unavoidable process-inspection limitation is documented here and the command is never passed through a shell. Use an isolated assessment host and restrict process visibility.

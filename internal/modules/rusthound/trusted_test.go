@@ -209,3 +209,19 @@ func TestRustHoundHashLoginUsesNTLMWithTheGivenHash(t *testing.T) {
 		t.Fatalf("trusted collection lost the hash: %+v", trusted)
 	}
 }
+
+func TestRustHoundKerberosLogin(t *testing.T) {
+	runtime := authorizedRuntime()
+	runtime.Password, runtime.CCache, runtime.DCHost = "", "/tmp/user.ccache", "dc01.example.test"
+	choice, err := chooseTransport(context.Background(), runtime, "unused", &bytes.Buffer{})
+	if err != nil || choice != transportKerberos {
+		t.Fatalf("choice=%v err=%v", choice, err)
+	}
+	args := commandArgsFor(runtime, "out", choice)
+	if !containsPair(args, "-f", "dc01.example.test") || !containsPair(args, "-i", testTarget) || !strings.Contains(strings.Join(args, " "), " -k ") || strings.Contains(strings.Join(args, " "), "-H") || strings.Contains(strings.Join(args, " "), "-p ") {
+		t.Fatalf("args %v", args)
+	}
+	if ok, _ := modules.SupportsCredential(TrustedDomains{}, runtime); ok {
+		t.Fatal("trusted-domain collection accepts Kerberos")
+	}
+}

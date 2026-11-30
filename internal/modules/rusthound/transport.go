@@ -31,6 +31,7 @@ const (
 	transportLDAPS transport = iota
 	transportADWS
 	transportNTLM
+	transportKerberos
 )
 
 const adwsPort = "9389"
@@ -44,6 +45,8 @@ func (t transport) String() string {
 		return "ADWS (TCP " + adwsPort + ", NTLM)"
 	case transportNTLM:
 		return "LDAP on port 389 with NTLM (NT hash derived from the password; no simple bind)"
+	case transportKerberos:
+		return "LDAP on port 389 with Kerberos (ticket cache)"
 	}
 	return "LDAPS"
 }
@@ -74,6 +77,10 @@ var helpProbe = func(ctx context.Context, path string) ([]byte, error) {
 func chooseTransport(ctx context.Context, runtime *modules.Runtime, path string, sink modules.OutputSink) (transport, error) {
 	if runtime == nil {
 		return transportLDAPS, nil
+	}
+	if runtime.CredentialKind() == modules.CredentialKerberos {
+		fmt.Fprintln(sink, "[i] RustHound-CE: Kerberos login from the ticket cache, LDAP with GSSAPI")
+		return transportKerberos, nil
 	}
 	if runtime.CredentialKind() == modules.CredentialNTHash {
 		// RustHound-CE logs in with -H over NTLM on 389 whatever the transport

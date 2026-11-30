@@ -492,5 +492,8 @@ func (m *model) credentialRuntime() *modules.Runtime {
 	if m.cfg.Password == "" && m.cfg.NTHash != "" {
 		return &modules.Runtime{NTHash: "set"}
 	}
+	if m.cfg.Password == "" && m.cfg.CCache != "" {
+		return &modules.Runtime{CCache: "set"}
+	}
 	return &modules.Runtime{Password: "set"}
 }
