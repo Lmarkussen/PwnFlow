@@ -1863,3 +1863,181 @@ func TestInstallerToleratesOldNetExecWorkspaceSchema(t *testing.T) {
 		t.Fatalf("%v %s", err, output)
 	}
 }
+
+// freshKaliPython is a Python whose venv module answers --help but cannot create
+// an environment until python3-venv (ensurepip) is installed - the state of a
+// fresh Kali - and whose headers are missing until python3-dev is installed.
+func freshKaliPython(t *testing.T, bin, log string) {
+	t.Helper()
+	include := t.TempDir()
+	t.Setenv("MOCK_INCLUDE", include)
+	t.Setenv("MOCK_BIN", bin)
+	writeExecutable(t, bin, "python3", `printf '%s\n' "python3 $*" >> "`+log+`"
+case "$*" in
+--version) echo 'Python 3.14.10'; exit 0 ;;
+"-m venv --help") exit 0 ;;
+-c*sysconfig*) echo "$MOCK_INCLUDE"; exit 0 ;;
+esac
+if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
+  if [ ! -f "$MOCK_BIN/venv-installed" ]; then echo "The virtual environment was not created successfully because ensurepip is not available." >&2; exit 1; fi
+  /usr/bin/mkdir -p "$3/bin"
+  printf '%s\n' '#!/bin/sh' 'case "$2" in' '--help) echo "Commands:"; echo "  find  Enumerate LDAP for SCCM assets."; echo "  show  Show and/or recon table results."; exit 0 ;;' 'find) if [ "$3" = "--help" ]; then echo "-u -p -d -dc-ip -ldaps"; exit 0; fi; exit 0 ;;' 'esac' 'exit 0' > "$3/bin/python3"
+  printf '%s\n' '#!/bin/sh' 'exit 0' > "$3/bin/pip3"
+  /bin/chmod 700 "$3/bin/python3" "$3/bin/pip3"
+  exit 0
+fi
+exit 0`)
+	writeExecutable(t, bin, "sudo", `if [ "$1" = "-n" ]; then shift; fi; if [ "$1" = "-v" ]; then exit 0; fi; if [ "$1" = "env" ]; then shift; exec /usr/bin/env "$@"; fi; exec "$@"`)
+	writeExecutable(t, bin, "grep", `exec /usr/bin/grep "$@"`)
+	writeExecutable(t, bin, "dpkg-query", `case "$3" in build-essential) printf '%s\n' 'install ok installed';; *) exit 1;; esac`)
+	writeExecutable(t, bin, "apt-get", `printf '%s\n' "apt-get $*" >> "`+log+`"
+case " $* " in *" -s install "*) exit 0;; esac
+case " $* " in *" install "*python3-venv*) : > "$MOCK_BIN/venv-installed";; esac
+case " $* " in *" install "*python3-dev*) : > "$MOCK_INCLUDE/Python.h";; esac
+exit 0`)
+	writeExecutable(t, bin, "apt-cache", `exit 0`)
+}
+
+// On a fresh Kali the venv module's help works but environments cannot be
+// created. The installer must install python3-venv and the native build
+// prerequisites once, before the first Python tool, instead of failing every
+// Python tool and installing them later.
+func TestInstallerPreparesPythonBeforeTheFirstPythonToolOnFreshKali(t *testing.T) {
+	bin := t.TempDir()
+	log := filepath.Join(t.TempDir(), "calls.log")
+	toolsRoot := t.TempDir()
+	t.Setenv("PWNFLOW_TOOLS_DIR", toolsRoot)
+	t.Setenv("PWNFlow_ASSUME_YES", "1")
+	t.Setenv("FAKE_PR_HEAD", pr11Head)
+	writeSCCMToolMocks(t, bin, log)
+	freshKaliPython(t, bin, log)
+	output, err := runInstaller(t, bin, "--with-sccmhunter", "--with-pxethief")
+	if err != nil {
+		t.Fatalf("installation failed: %v\n%s", err, output)
+	}
+	if !strings.Contains(output, "SCCMhunter: Installed") || !strings.Contains(output, "PXEThief: Installed") {
+		t.Fatalf("tools not installed:\n%s", output)
+	}
+	calls, _ := os.ReadFile(log)
+	var installs []string
+	firstToolVenv, firstInstall := -1, -1
+	for index, line := range strings.Split(string(calls), "\n") {
+		if strings.HasPrefix(line, "apt-get") && strings.Contains(line, " install ") && !strings.Contains(line, " -s ") {
+			installs = append(installs, line)
+			if firstInstall < 0 {
+				firstInstall = index
+			}
+		}
+		if firstToolVenv < 0 && strings.HasPrefix(line, "python3 -m venv "+toolsRoot) {
+			firstToolVenv = index
+		}
+	}
+	if len(installs) != 1 {
+		t.Fatalf("want one package installation, got %#v", installs)
+	}
+	for _, want := range []string{"python3-venv", "python3-dev", "libkrb5-dev"} {
+		if !strings.Contains(installs[0], want) {
+			t.Fatalf("installation lacks %s: %s", want, installs[0])
+		}
+	}
+	if strings.Contains(installs[0], "build-essential") {
+		t.Fatalf("installed package that is already present: %s", installs[0])
+	}
+	if firstToolVenv < 0 || firstInstall > firstToolVenv {
+		t.Fatalf("a tool environment was attempted before the prerequisites were installed:\n%s", calls)
+	}
+}
+
+// A previous failed run leaves .venv with an interpreter but no pip. The next run
+// must rebuild it instead of failing on the missing pip forever.
+func TestInstallerRebuildsAnIncompleteCheckoutEnvironment(t *testing.T) {
+	bin := t.TempDir()
+	log := filepath.Join(t.TempDir(), "calls.log")
+	toolsRoot := t.TempDir()
+	t.Setenv("PWNFLOW_TOOLS_DIR", toolsRoot)
+	writeSCCMToolMocks(t, bin, log)
+	writeExecutable(t, bin, "rm", `exec /usr/bin/rm "$@"`)
+	writeFailingPackageManagerMocks(t, bin)
+	root := filepath.Join(toolsRoot, "sccmhunter")
+	createCheckoutLayout(t, root, "sccmhunter.py", "")
+	writeExecutable(t, filepath.Join(root, ".venv", "bin"), "python3", `exit 1`)
+	output, err := runInstaller(t, bin, "--with-sccmhunter")
+	if err != nil {
+		t.Fatalf("installation failed: %v\n%s", err, output)
+	}
+	if !strings.Contains(output, "is incomplete; recreating it") || !strings.Contains(output, "SCCMhunter: Installed") {
+		t.Fatalf("incomplete environment not rebuilt:\n%s", output)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".venv", "bin", "pip3")); err != nil {
+		t.Fatalf("rebuilt environment has no pip3: %v", err)
+	}
+}
+
+// git refuses to fetch into the checked-out branch, which is where a previous
+// install leaves PXEThief. The re-fetch must detach first.
+func TestInstallerDetachesPXEThiefBeforeRefetchingPullRequest(t *testing.T) {
+	bin := t.TempDir()
+	log := filepath.Join(t.TempDir(), "calls.log")
+	toolsRoot := t.TempDir()
+	t.Setenv("PWNFLOW_TOOLS_DIR", toolsRoot)
+	t.Setenv("FAKE_PR_HEAD", pr11Head)
+	writeSCCMToolMocks(t, bin, log)
+	writeExecutable(t, bin, "git", `printf '%s\n' "git $*" >> "`+log+`"
+case "$*" in
+*"symbolic-ref --short -q HEAD"*) echo pr-11 ;;
+*"rev-parse HEAD"*) echo "$FAKE_PR_HEAD" ;;
+esac
+exit 0`)
+	writeExecutable(t, bin, "rm", `exec /usr/bin/rm "$@"`)
+	writeFailingPackageManagerMocks(t, bin)
+	root := filepath.Join(toolsRoot, "PXEThief")
+	createCheckoutLayout(t, root, "pxethief.py", "0123456789abcdef0123456789abcdef01234567")
+	output, err := runInstaller(t, bin, "--with-pxethief")
+	if err != nil {
+		t.Fatalf("re-fetch failed: %v\n%s", err, output)
+	}
+	calls, _ := os.ReadFile(log)
+	detach := strings.Index(string(calls), "-C "+root+" checkout -q --detach")
+	fetch := strings.Index(string(calls), "-C "+root+" fetch origin pull/11/head:pr-11")
+	if detach < 0 || fetch < 0 || detach > fetch {
+		t.Fatalf("checkout not detached before the fetch:\n%s", calls)
+	}
+}
+
+// SCCMSecrets: an existing checkout is reused instead of cloned over, and a
+// broken environment is reported as failed, never as installed.
+func TestInstallerSCCMSecretsReusesCheckoutAndReportsBrokenEnvironment(t *testing.T) {
+	bin := t.TempDir()
+	log := filepath.Join(t.TempDir(), "calls.log")
+	toolsRoot := t.TempDir()
+	t.Setenv("PWNFLOW_TOOLS_DIR", toolsRoot)
+	writeSCCMToolMocks(t, bin, log)
+	writeFailingPackageManagerMocks(t, bin)
+	root := filepath.Join(toolsRoot, "SCCMSecrets")
+	if err := os.MkdirAll(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, contents := range map[string]string{"SCCMSecrets.py": "# entry\n", "requirements.txt": "x\n"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	output, err := runInstaller(t, bin, "--with-sccmsecrets")
+	if err != nil {
+		t.Fatalf("reuse failed: %v\n%s", err, output)
+	}
+	calls, _ := os.ReadFile(log)
+	if strings.Contains(string(calls), "git clone") || !strings.Contains(output, "Reusing the existing SCCMSecrets checkout") || !strings.Contains(output, "SCCMSecrets: Installed") {
+		t.Fatalf("existing checkout not reused:\n%s\n%s", output, calls)
+	}
+
+	// Now the environment cannot be built: the result must say so.
+	if err := os.RemoveAll(filepath.Join(root, ".venv")); err != nil {
+		t.Fatal(err)
+	}
+	writeExecutable(t, bin, "python3", `if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then exit 1; fi; exit 0`)
+	output, err = runInstaller(t, bin, "--with-sccmsecrets")
+	if err == nil || strings.Contains(output, "SCCMSecrets: Installed") || !strings.Contains(output, "SCCMSecrets: Failed") {
+		t.Fatalf("broken environment reported as installed: %v\n%s", err, output)
+	}
+}

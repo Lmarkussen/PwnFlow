@@ -194,6 +194,11 @@ func hygieneFindings(objects map[string]collectedObject, assessmentID, execution
 				}
 			}
 		case "domains":
+			if uncollectedDomain(object.Properties) {
+				// A trusted domain RustHound only knows from the trust: its policy
+				// values are defaults and its trust list is empty, not observations.
+				continue
+			}
 			result = append(result, domainConfigurationFindings(ctx, object)...)
 			result = append(result, trustFindings(ctx, object)...)
 		}
@@ -906,4 +911,13 @@ func preWindows2000Finding(ctx hygieneContext, object collectedObject, objects m
 		EvidenceJSON: string(evidence), ArtifactPath: object.Artifact, ArtifactRef: object.RefPrefix,
 		ObservedAt: ctx.now, Status: "open", ParserVersion: hygieneParserVersion,
 	}, true
+}
+
+// uncollectedDomain reports a domain object RustHound-CE exported only because
+// a collected domain trusts it ("collected": false). Its properties are
+// placeholders - zero lockout threshold, zero pwdProperties, no trusts - and
+// must never be read as that domain's configuration.
+func uncollectedDomain(properties map[string]json.RawMessage) bool {
+	collected, known := rawBoolValue(properties, "collected")
+	return known && !collected
 }

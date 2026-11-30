@@ -195,6 +195,7 @@ arch_package_for() {
     libsasl2-modules-gssapi-mit) echo cyrus-sasl ;;
     python3) echo python ;;
     python3-venv) echo python ;;
+    python3-dev) echo python ;;
     python3-pip) echo python-pip ;;
     python3-pipx|pipx) echo python-pipx ;;
     golang-go) echo go ;;
@@ -455,15 +456,78 @@ ensure_git() {
   command -v git >/dev/null 2>&1 && git --version >/dev/null 2>&1 || { echo "Git remains unavailable after installation." >&2; return 1; }
 }
 
+# python_venv_works creates a throwaway environment. `python3 -m venv --help`
+# is not enough: Debian and Kali ship the venv module without ensurepip
+# (python3-venv), so the help works while every real environment fails.
+python_venv_works() {
+  local probe status=0
+  command -v python3 >/dev/null 2>&1 || return 1
+  # venv creates the directory itself, so the probe needs nothing but Python.
+  probe="${TMPDIR:-/tmp}/pwnflow-venv-probe.$$.${RANDOM}"
+  python3 -m venv "${probe}" >/dev/null 2>&1 || status=$?
+  if command -v rm >/dev/null 2>&1; then rm -rf -- "${probe}"; fi
+  return "${status}"
+}
+
+# package_database_available reports whether installed packages can be queried,
+# so a build prerequisite is only called missing when that is known.
+package_database_available() {
+  if [[ "$installer_distribution" == arch ]]; then
+    command -v pacman >/dev/null 2>&1
+  else
+    command -v dpkg-query >/dev/null 2>&1
+  fi
+}
+
+# python_build_prerequisites_missing lists the packages that Python tools need to
+# compile their native dependencies (NetExec's netifaces and arc4, gpoParser's
+# gssapi) when no prebuilt wheel matches the interpreter: the Python headers, the
+# Kerberos development files, and a C compiler.
+python_build_prerequisites_missing() {
+  local include=""
+  include="$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["include"])' 2>/dev/null)" || include=""
+  if [[ -n "${include}" && ! -f "${include}/Python.h" ]]; then
+    echo python3-dev
+  fi
+  package_database_available || return 0
+  if ! command -v krb5-config >/dev/null 2>&1 && ! package_installed libkrb5-dev; then
+    echo libkrb5-dev
+  fi
+  if ! command -v cc >/dev/null 2>&1 && ! package_installed build-essential; then
+    echo build-essential
+  fi
+}
+
+# ensure_python_venv makes Python usable for every Python tool the installer
+# builds: a working venv (with ensurepip) and the native build prerequisites. It
+# runs once, before the first Python tool, so no tool is attempted on a host
+# that cannot build it.
+python_toolchain_ready=0
 ensure_python_venv() {
-  if ! command -v python3 >/dev/null 2>&1 || ! python3 -m venv --help >/dev/null 2>&1; then
-    echo "Python 3 with venv support is missing; installation required."
-    package_manager_available || { echo "Cannot install Python: package manager unavailable." >&2; return 1; }
-    run_system_update && run_system_install python3 python3-venv || { echo "Python 3 installation failed; install Python 3 with venv support manually." >&2; return 1; }
+  local missing=() package
+  if [[ ${python_toolchain_ready} -eq 1 ]]; then
+    return 0
+  fi
+  if ! python_venv_works; then
+    echo "Python 3 with working venv support (ensurepip) is missing; installation required."
+    missing+=(python3 python3-venv)
   else
     echo "Python 3: already available ($(python3 --version))."
   fi
-  command -v python3 >/dev/null 2>&1 && python3 -m venv --help >/dev/null 2>&1 || { echo "Python 3 venv support is still unavailable after installation." >&2; return 1; }
+  if command -v python3 >/dev/null 2>&1; then
+    while IFS= read -r package; do
+      [[ -n "${package}" ]] && missing+=("${package}")
+    done < <(python_build_prerequisites_missing)
+  else
+    missing+=(python3-dev libkrb5-dev build-essential)
+  fi
+  if ((${#missing[@]})); then
+    echo "Python build prerequisites missing: ${missing[*]}; installing them before any Python tool."
+    package_manager_available || { echo "Cannot install ${missing[*]}: package manager unavailable." >&2; return 1; }
+    run_system_update && run_system_install "${missing[@]}" || { echo "Installation of ${missing[*]} failed; install them manually and rerun." >&2; return 1; }
+  fi
+  python_venv_works || { echo "Python 3 venv support is still unavailable after installation." >&2; return 1; }
+  python_toolchain_ready=1
 }
 
 ensure_cargo_dependencies() {
@@ -980,10 +1044,26 @@ install_sccmsecrets() {
     return 0
   fi
   ensure_git || { sccmsecrets_status="Failed (git unavailable)"; return 1; }
-  mkdir -p "$(dirname "${root}")"
-  git clone --branch master https://github.com/synacktiv/SCCMSecrets.git "${root}" || { sccmsecrets_status="Failed (git clone failed)"; return 1; }
-  ensure_checkout_environment "${root}"
-  "${root}/.venv/bin/python3" "${root}/SCCMSecrets.py" --help >/dev/null
+  if [[ -d "${root}/.git" ]]; then
+    echo "Reusing the existing SCCMSecrets checkout at ${root}."
+  elif [[ -e "${root}" ]]; then
+    echo "${root} exists but is not a git checkout; move it aside and re-run." >&2
+    sccmsecrets_status="Failed (${root} is not a git checkout)"
+    return 1
+  else
+    mkdir -p "$(dirname "${root}")"
+    git clone --branch master https://github.com/synacktiv/SCCMSecrets.git "${root}" || { sccmsecrets_status="Failed (git clone failed)"; return 1; }
+  fi
+  # This function runs as a condition, where set -e does not apply: every step
+  # is checked, so a broken environment is never reported as installed.
+  if ! ensure_checkout_environment "${root}"; then
+    sccmsecrets_status="Failed (the Python environment could not be prepared)"
+    return 1
+  fi
+  if ! "${root}/.venv/bin/python3" "${root}/SCCMSecrets.py" --help >/dev/null 2>&1; then
+    sccmsecrets_status="Failed (${root}/.venv/bin/python3 ${root}/SCCMSecrets.py --help failed)"
+    return 1
+  fi
   sccmsecrets_status="Installed"
 }
 
@@ -1008,6 +1088,12 @@ checkout_functional() {
 # checkout's requirements, reporting whatever the tools say on failure.
 ensure_checkout_environment() {
   local root="$1" diagnostics
+  # An environment left by a failed creation (no ensurepip) has an interpreter
+  # but no pip; reusing it fails every later run, so it is rebuilt.
+  if [[ -e "${root}/.venv" && ( ! -x "${root}/.venv/bin/python3" || ! -x "${root}/.venv/bin/pip3" ) ]]; then
+    echo "The virtual environment in ${root}/.venv is incomplete; recreating it."
+    rm -rf -- "${root}/.venv" || { echo "Could not remove ${root}/.venv; remove it and rerun." >&2; return 1; }
+  fi
   if [[ ! -x "${root}/.venv/bin/python3" ]]; then
     if ! ensure_python_venv; then return 1; fi
     echo "Creating the virtual environment in ${root}/.venv"
@@ -1147,7 +1233,12 @@ install_pxethief() {
       return 1
     fi
   fi
-  # The operational version is the pull request, never the default branch.
+  # The operational version is the pull request, never the default branch. git
+  # refuses to fetch into the branch that is checked out, which is the state a
+  # previous install leaves, so the checkout is detached first.
+  if [[ "$(git -C "${root}" symbolic-ref --short -q HEAD 2>/dev/null)" == pr-11 ]]; then
+    git -C "${root}" checkout -q --detach || { pxethief_status="Failed (the existing checkout could not be detached)"; return 1; }
+  fi
   if ! diagnostics="$(git -C "${root}" fetch origin pull/11/head:pr-11 2>&1)"; then
     printf '%s\n' "${diagnostics}" >&2
     echo "The required pull/11 revision could not be fetched; no other revision was substituted." >&2
