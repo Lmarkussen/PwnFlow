@@ -18,9 +18,10 @@ func TestDefaultEnumerationProfilePreservesBaseAndAddsAuthenticationChecks(t *te
 		"ftp-auth-check", "rdp-auth-check", "ssh-auth-check", "vnc-auth-check", "wmi-auth-check", "winrm-auth-check",
 		"sphunter-tenant-discovery", "ad-writable-objects", "ftp-anonymous-access", "network-service-exposure", "smb-spider-plus", "smb-password-policy", "bloodyad-writable", "maq",
 		"ad-directory-settings", "smb-null-session", "smb-spooler", "smb-webdav",
+		"mssql-databases", "mssql-enum-logins", "mssql-enum-links", "mssql-enum-impersonate",
 	}
-	if len(defaultEnumerationModuleIDs) != 46 || len(want) != 46 {
-		t.Fatalf("Default Enumeration has %d entries, want 46", len(defaultEnumerationModuleIDs))
+	if len(defaultEnumerationModuleIDs) != 50 || len(want) != 50 {
+		t.Fatalf("Default Enumeration has %d entries, want 50", len(defaultEnumerationModuleIDs))
 	}
 	for index, id := range want {
 		if defaultEnumerationModuleIDs[index] != id {

@@ -70,10 +70,12 @@ func TestAnalyzeRustHoundEmitsDirectUserGenericAllFinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.ACLs != 1 || len(findings) != 1 {
+	// The grouped non-Tier 0 control Finding lists the same grant.
+	direct := findingsOfType(findings, "ad_acl_genericall")
+	if report.ACLs != 1 || len(direct) != 1 || len(findingsOfType(findings, "ad_acl_lateral_control")) != 1 || len(findings) != 2 {
 		t.Fatalf("expected one direct GenericAll finding, report=%+v findings=%+v", report, findings)
 	}
-	finding := findings[0]
+	finding := direct[0]
 	if finding.FindingType != "ad_acl_genericall" || finding.Severity != "medium" || finding.Confidence != "observed-direct-ace" {
 		t.Fatalf("unexpected GenericAll finding: %+v", finding)
 	}
