@@ -329,6 +329,9 @@ func main() {
 		fmt.Printf("Latest supported saved artifacts analyzed for %s.\n", cfg.Domain)
 		return
 	}
+	if _, err := dependencies.ConfigureNetExecHome(); err != nil {
+		fmt.Fprintf(os.Stderr, "[!] %v; NetExec keeps its default state directory\n", err)
+	}
 	trustIn, trustOut := trustTerminal()
 	ldapOptions := trustOptions(cfg, trustIn, trustOut)
 	cfg.LDAPOptions = ldapOptions

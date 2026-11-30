@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/pwnflow/pwnflow/internal/dependencies"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -35,8 +36,12 @@ type protocolCapability struct {
 	modules    []byte
 	helpOK     bool
 	modulesOK  bool
-	probed     bool
-	at         time.Time
+	// schemaMismatch records that `-L` printed NetExec's outdated-workspace
+	// warning instead of the module list. NetExec exits 0 in that case and every
+	// command of the protocol stops at the same warning.
+	schemaMismatch bool
+	probed         bool
+	at             time.Time
 }
 
 type capabilitySet struct {
@@ -115,7 +120,9 @@ func (c *capabilitySet) probe(ctx context.Context, protocol modules.Protocol) (p
 	// installed build. That is a local database problem, not a missing module,
 	// so the listing is only trusted when it succeeded.
 	listing, listingErr := exec.CommandContext(probeCtx, executable, command, "-L").CombinedOutput()
-	if listingErr == nil && len(listing) > 0 {
+	if bytes.Contains(listing, []byte("Schema mismatch detected")) {
+		capability.schemaMismatch = true
+	} else if listingErr == nil && len(listing) > 0 {
 		capability.modules = listing
 		capability.modulesOK = true
 	}
@@ -140,6 +147,9 @@ func (c *capabilitySet) reason(protocol modules.Protocol, moduleName string, arg
 		if !bytes.Contains(capability.help, []byte(flag)) {
 			return fmt.Sprintf("NetExec %s option %s is not supported by the installed version", protocol, flag)
 		}
+	}
+	if capability.schemaMismatch {
+		return fmt.Sprintf("NetExec %s workspace database has an older schema than the installed NetExec (state directory %s); move that database aside so NetExec recreates it", protocol, netExecStateDirectory())
 	}
 	if moduleName != "" && capability.modulesOK && !capability.advertisesModule(moduleName) {
 		return fmt.Sprintf("NetExec %s module %s is not advertised by the installed version (nxc %s -L)", protocol, moduleName, protocolCommand(protocol))
@@ -171,4 +181,12 @@ func (c protocolCapability) advertisesModule(name string) bool {
 		return !bytes.Contains(trimmed, []byte("[REMOVED]"))
 	}
 	return false
+}
+
+// netExecStateDirectory names the directory NetExec keeps its workspaces in.
+func netExecStateDirectory() string {
+	if configured := strings.TrimSpace(os.Getenv("NXC_PATH")); configured != "" {
+		return configured
+	}
+	return "~/.nxc"
 }

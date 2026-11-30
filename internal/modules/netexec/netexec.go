@@ -29,12 +29,14 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/pwnflow/pwnflow/internal/dependencies"
+	"github.com/pwnflow/pwnflow/internal/ldaptransport"
 	"github.com/pwnflow/pwnflow/internal/modules"
 	"github.com/pwnflow/pwnflow/internal/modules/networkhound"
 	"github.com/pwnflow/pwnflow/internal/process"
@@ -490,7 +492,7 @@ const ldapSecurePort = "636"
 func spec(protocol modules.Protocol) protocolSpec {
 	switch protocol {
 	case modules.ProtocolLDAP:
-		return protocolSpec{command: "ldap", description: "LDAP over LDAPS (port " + ldapSecurePort + ")", domain: true, username: true, password: true, trailing: []string{"--port", ldapSecurePort}, requiredHelpFlags: []string{"--port"}}
+		return protocolSpec{command: "ldap", description: "LDAP over LDAPS (port " + ldapSecurePort + "; NTLM on 389 when the DC serves no LDAPS)", domain: true, username: true, password: true, trailing: []string{"--port", ldapSecurePort}, requiredHelpFlags: []string{"--port"}}
 	case modules.ProtocolSMB:
 		return protocolSpec{command: "smb", description: "SMB (port 445)", domain: true, username: true, password: true}
 	case modules.ProtocolWinRM:
@@ -520,8 +522,23 @@ func spec(protocol modules.Protocol) protocolSpec {
 func protocolCommand(protocol modules.Protocol) string { return strings.ToLower(string(protocol)) }
 
 // CommandArgs builds the argument vector for one run. The order is fixed so a
-// preview, an execution, and a test all agree.
+// preview, an execution, and a test all agree. LDAP registrations select LDAPS
+// unless a recent probe found that the domain controller does not serve it.
 func (m Module) CommandArgs(runtime *modules.Runtime) []string {
+	ldaps := true
+	if m.Protocol() == modules.ProtocolLDAP && runtime != nil {
+		if status, ok := ldaptransport.CachedLDAPS(runtime.Target, runtime.LDAPOptions); ok {
+			ldaps = status.Served
+		}
+	}
+	return m.commandArgs(runtime, ldaps)
+}
+
+// commandArgs builds the argument vector with an explicit LDAPS decision. When
+// the domain controller serves no LDAPS, LDAP registrations drop `--port 636`
+// and NetExec uses its default LDAP port 389 with NTLM authentication; the
+// password is never sent as a simple bind.
+func (m Module) commandArgs(runtime *modules.Runtime, ldaps bool) []string {
 	protocol := spec(m.Protocol())
 	target := runtime.Target
 	if m.ID() == "mssql-auth-check" {
@@ -555,6 +572,16 @@ func (m Module) CommandArgs(runtime *modules.Runtime) []string {
 		args = append(args, "-M", m.definition.ModuleName)
 	}
 	args = append(args, m.optionArgs(runtime)...)
+	if m.Protocol() == modules.ProtocolLDAP && !m.definition.AnonymousValue && advertisesKDCHost() && strings.TrimSpace(target) != "" {
+		// Kerberos-based LDAP modules (AS-REP roasting, Kerberoasting) find the
+		// KDC by resolving the realm name. An assessment host that does not use
+		// the domain's DNS cannot, and NetExec then logs in over LDAP, fails every
+		// ticket request and exits 0. The DC is the KDC, so it is named directly.
+		args = append(args, "--kdcHost", target)
+	}
+	if m.Protocol() == modules.ProtocolLDAP && !ldaps {
+		return args
+	}
 	args = append(args, protocol.trailing...)
 	return args
 }
@@ -624,13 +651,47 @@ func (m Module) Run(ctx context.Context, runtime *modules.Runtime, sink modules.
 	if m.ID() == "smb-spider-plus" {
 		return m.runSpiderPlus(ctx, runtime, sink)
 	}
-	cmd := process.Command(ctx, executable, m.CommandArgs(runtime)...)
-	cmd.Stdout, cmd.Stderr = sink, sink
+	ldaps := true
+	if m.Protocol() == modules.ProtocolLDAP && runtime != nil {
+		status := ldaptransport.ProbeLDAPS(ctx, runtime.Target, runtime.LDAPOptions)
+		if ldaps = status.Served; !ldaps {
+			fmt.Fprintln(sink, status.Note("NetExec", "LDAP on port 389 with NTLM authentication"))
+		}
+	}
+	watcher := modules.WatchFatalOutput(sink, fatalOutput(runtime))
+	cmd := process.Command(ctx, executable, m.commandArgs(runtime, ldaps)...)
+	cmd.Stdout, cmd.Stderr = watcher, watcher
 	started := time.Now()
 	if err := process.Wait(ctx, cmd); err != nil {
 		return fmt.Errorf("netexec failed after %s: %w", time.Since(started).Round(time.Millisecond), err)
 	}
-	return nil
+	return watcher.Err()
+}
+
+// netexecFatal are NetExec lines that mean nothing was collected although the
+// process exits 0: an outdated workspace database stops every command of that
+// protocol, and a failed LDAPS or LDAP connection ends the run before the query.
+var netexecFatal = []*regexp.Regexp{
+	regexp.MustCompile(`Schema mismatch detected`),
+	regexp.MustCompile(`(?i)LDAPs? connection to \S+ failed`),
+	regexp.MustCompile(`LDAPS may not be configured`),
+}
+
+// netexecAlwaysFatal fail a run even after a successful login: NetExec could not
+// obtain the assessment account's own Kerberos ticket, so no roasting request was
+// made.
+var netexecAlwaysFatal = []*regexp.Regexp{regexp.MustCompile(`Error retrieving TGT for`)}
+
+// netexecSuccess is a successful login on any target. A multi-host run where one
+// host fails but another authenticates is partial, not failed.
+var netexecSuccess = []*regexp.Regexp{regexp.MustCompile(`\[\+\]`)}
+
+func fatalOutput(runtime *modules.Runtime) modules.FatalOutput {
+	rules := modules.FatalOutput{Tool: "NetExec", Fatal: netexecFatal, Success: netexecSuccess, AlwaysFatal: netexecAlwaysFatal}
+	if runtime != nil {
+		rules.Secret = runtime.Password
+	}
+	return rules
 }
 
 func (m Module) runSpiderPlus(ctx context.Context, runtime *modules.Runtime, sink modules.OutputSink) error {
@@ -970,4 +1031,15 @@ func sortedIDs(entries []modules.Module) []string {
 	}
 	sort.Strings(ids)
 	return ids
+}
+
+// advertisesKDCHost reports whether the installed NetExec documents --kdcHost for
+// LDAP. Before the first probe the answer is yes: every NetExec release has had
+// the option, and a build without it would refuse the argument visibly.
+func advertisesKDCHost() bool {
+	capability, ok := Capabilities().cached(modules.ProtocolLDAP)
+	if !ok || !capability.helpOK {
+		return true
+	}
+	return bytes.Contains(capability.help, []byte("--kdcHost"))
 }

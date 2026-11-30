@@ -6,7 +6,8 @@ import (
 
 // LDAP runs over LDAPS: the transport spec appends `--port 636`, which is how
 // the installed NetExec selects ldaps://, and every registration below inherits
-// it. The registrations were checked against `nxc ldap --help` and
+// it. When the domain controller serves no LDAPS (no certificate), the run drops
+// the port and NetExec uses LDAP on 389 with NTLM instead of collecting nothing. The registrations were checked against `nxc ldap --help` and
 // `nxc ldap -L` from the installed 1.5.1 build; the retired LDAP modules
 // (enum_trusts, group-mem, ldap-checker) are deliberately absent.
 

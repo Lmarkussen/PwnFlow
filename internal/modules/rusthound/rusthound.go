@@ -3,7 +3,8 @@
 //
 // The integration is deliberately narrower than the installed CLI. The
 // collection method is fixed at LdapOnly - the CLI defaults to All, which adds
-// SMB/SYSVOL and member-machine contact - the transport is pinned to LDAPS, and
+// SMB/SYSVOL and member-machine contact - the transport is LDAPS (with a
+// protected fallback when the DC serves no LDAPS, never a simple bind), and
 // the domain and DC address come from the operator-supplied runtime, so this
 // module can neither select the default collection nor be pointed at another
 // host. Those arguments express the intended scope; they are not a network
@@ -69,7 +70,7 @@ const authNote = "native LDAP password (-p; accepted for this single-operator la
 // the operator-supplied target narrow what the collector asks for, but nothing
 // restricts where it may connect, so the module states that plainly instead of
 // implying confinement.
-const scopeNote = "Network scope: LdapOnly over LDAPS against the supplied target; not kernel-enforced"
+const scopeNote = "Network scope: LdapOnly over LDAPS against the supplied target (ADWS or NTLM on 389 when it serves no LDAPS); not kernel-enforced"
 
 // Module describes RustHound-CE independently from the NetExec BloodHound
 // capability and from both Python collector variants.
@@ -92,7 +93,7 @@ func (Module) OutputFile() string               { return logFile }
 func (Module) Sensitivity() modules.Sensitivity { return modules.SensitivitySensitive }
 func (Module) ReadOnly() bool                   { return true }
 func (Module) SecondaryConnections() []string {
-	return []string{"LdapOnly contacts the supplied DC over LDAPS (port 636); DNS lookups and LDAP referrals are not restricted to that DC"}
+	return []string{"LdapOnly contacts the supplied DC over LDAPS (port 636), or over ADWS (TCP 9389) or NTLM LDAP (389) when the DC serves no LDAPS; DNS lookups and LDAP referrals are not restricted to that DC"}
 }
 func (Module) ExecutionEnabled() bool { return true }
 func (Module) AvailabilityReason() string {
@@ -108,7 +109,7 @@ func (Module) DetailLines(runtime *modules.Runtime) []string {
 		"Execution: enabled",
 		"Authentication: " + authNote,
 		"Collection method: " + collectionMethod + " (LDAP only; no member-machine or SYSVOL contact)",
-		"Transport: LDAPS (" + secureTransport + "; port 636)",
+		"Transport: LDAPS (" + secureTransport + "; port 636)" + transportFallbackNote,
 		"Output directory: " + outputDirectory(runtime),
 		scopeNote,
 	}
@@ -174,7 +175,15 @@ func (m Module) CommandArgs(runtime *modules.Runtime) []string {
 }
 
 func (m Module) commandArgs(runtime *modules.Runtime, output string) []string {
-	args := make([]string, 0, 10)
+	choice := transportLDAPS
+	if runtime != nil {
+		choice = previewTransport(runtime)
+	}
+	return commandArgsFor(runtime, output, choice)
+}
+
+func commandArgsFor(runtime *modules.Runtime, output string, choice transport) []string {
+	args := make([]string, 0, 12)
 	if runtime != nil {
 		if domain := strings.TrimSpace(runtime.Domain); domain != "" {
 			args = append(args, "-d", domain)
@@ -183,14 +192,25 @@ func (m Module) commandArgs(runtime *modules.Runtime, output string) []string {
 			args = append(args, "-i", target)
 		}
 	}
-	args = append(args, secureTransport)
+	switch choice {
+	case transportADWS:
+		args = append(args, "-t", "adws")
+	case transportNTLM:
+		// No transport flag: LDAP on 389, authenticated with NTLM below.
+	default:
+		args = append(args, secureTransport)
+	}
 	args = append(args, "-c", collectionMethod)
 	if runtime != nil {
 		if username := strings.TrimSpace(runtime.Username); username != "" {
 			args = append(args, "-u", username)
 		}
 		if password := runtime.Password; password != "" {
-			args = append(args, "-p", password)
+			if choice == transportNTLM {
+				args = append(args, "-H", ntHash(password))
+			} else {
+				args = append(args, "-p", password)
+			}
 		}
 	}
 	return append(args, "-o", output)
@@ -229,7 +249,11 @@ func (m Module) Run(ctx context.Context, runtime *modules.Runtime, sink modules.
 	if path == "" {
 		path = dependency.FoundExecutable
 	}
-	command := process.Command(ctx, path, m.commandArgs(runtime, runDirectory)...)
+	choice, err := chooseTransport(ctx, runtime, path, sink)
+	if err != nil {
+		return err
+	}
+	command := process.Command(ctx, path, commandArgsFor(runtime, runDirectory, choice)...)
 	command.Dir = runDirectory
 	command.Stdout, command.Stderr = sink, sink
 	if err := process.Wait(ctx, command); err != nil {

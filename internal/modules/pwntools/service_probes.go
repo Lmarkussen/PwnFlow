@@ -349,7 +349,7 @@ func snmpGetRequest(community string) []byte {
 	ber := func(tag byte, content []byte) []byte {
 		return append([]byte{tag, byte(len(content))}, content...)
 	}
-	oid := []byte{0x2b, 0x06, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00} // 1.3.6.1.2.1.1.1.0
+	oid := []byte{0x2b, 0x06, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00} // sysDescr.0 (iso.org.dod.internet.mgmt.mib-2.system.sysDescr.0)
 	varbind := ber(0x30, append(ber(0x06, oid), 0x05, 0x00))
 	pdu := ber(0xa0, append(append(append(ber(0x02, []byte{0x01}), ber(0x02, []byte{0x00})...), ber(0x02, []byte{0x00})...), ber(0x30, varbind)...))
 	message := append(append(ber(0x02, []byte{0x01}), ber(0x04, []byte(community))...), pdu...) // version 1 = v2c
