@@ -5,10 +5,12 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/pwnflow/pwnflow/internal/dependencies"
+	"github.com/pwnflow/pwnflow/internal/ldaptransport"
 	"github.com/pwnflow/pwnflow/internal/modules"
 )
 
@@ -37,7 +39,7 @@ func (SCCMHunter) Tool() string                   { return "SCCMhunter" }
 func (SCCMHunter) Protocol() modules.Protocol     { return modules.ProtocolNA }
 func (SCCMHunter) Description() string {
 	return "Discovers SCCM/MECM site systems through Active Directory with SCCMhunter's read-only find and show -all " +
-		"workflow over LDAPS, then records the discovered systems, their SCCM role, and their addresses as this " +
+		"workflow over LDAPS (signed NTLM LDAP when the DC serves no LDAPS), then records the discovered systems, their SCCM role, and their addresses as this " +
 		"assessment's endpoint list."
 }
 func (SCCMHunter) Prerequisites() []string {
@@ -53,13 +55,25 @@ func (SCCMHunter) DependencyKey() string            { return string(dependencies
 // against the configured domain controller, while turning discovered names into
 // addresses uses the host resolver.
 func (SCCMHunter) SecondaryConnections() []string {
-	return []string{"LDAP over LDAPS against the configured domain controller; discovered site-system names are resolved through the host resolver to addresses"}
+	return []string{"LDAP over LDAPS (signed NTLM LDAP on 389 when it serves no LDAPS) against the configured domain controller; discovered site-system names are resolved through the host resolver to addresses"}
 }
 
 // CommandArgs returns the pinned discovery command. The domain, DC, and credentials
 // come from the operator-supplied runtime, and LDAPS is requested explicitly, which
-// the installed CLI documents as -ldaps.
-func (SCCMHunter) CommandArgs(runtime *modules.Runtime) []string {
+// the installed CLI documents as -ldaps - unless a recent probe found that the
+// domain controller serves no LDAPS, in which case the run uses signed NTLM LDAP.
+func (m SCCMHunter) CommandArgs(runtime *modules.Runtime) []string {
+	transport := []string{"-ldaps"}
+	if runtime != nil {
+		if status, ok := ldaptransport.CachedLDAPS(runtime.Target, runtime.LDAPOptions); ok && !status.Served {
+			transport = []string{"-signing"}
+		}
+	}
+	return m.commandArgs(runtime, transport)
+}
+
+// commandArgs builds the find command with an explicit transport argument list.
+func (SCCMHunter) commandArgs(runtime *modules.Runtime, transport []string) []string {
 	args := []string{"find"}
 	if runtime != nil {
 		if username := strings.TrimSpace(runtime.Username); username != "" {
@@ -75,7 +89,29 @@ func (SCCMHunter) CommandArgs(runtime *modules.Runtime) []string {
 			args = append(args, "-dc-ip", target)
 		}
 	}
-	return append(args, "-ldaps")
+	return append(args, transport...)
+}
+
+// sccmHunterFatal is SCCMhunter's message for a find that never reached the
+// directory.
+var sccmHunterFatal = []*regexp.Regexp{regexp.MustCompile(`Error connecting to LDAP server`)}
+
+// findTransport picks the find transport for one run. LDAPS is used whenever the
+// DC serves it. Otherwise SCCMhunter's NTLM login runs over LDAP on 389, signed
+// when the installed version offers -signing; it never sends the password as a
+// simple bind.
+func (SCCMHunter) findTransport(ctx context.Context, runtime *modules.Runtime, program string, base []string, root string, sink modules.OutputSink) []string {
+	status := ldaptransport.ProbeLDAPS(ctx, runtime.Target, runtime.LDAPOptions)
+	if status.Served {
+		return []string{"-ldaps"}
+	}
+	findHelp, err := runCombined(ctx, program, append(append([]string(nil), base...), "find", "--help"), root)
+	if err == nil && bytes.Contains(findHelp, []byte("-signing")) {
+		fmt.Fprintln(sink, status.Note("SCCMhunter", "LDAP on port 389 with NTLM and LDAP signing (-signing)"))
+		return []string{"-signing"}
+	}
+	fmt.Fprintln(sink, status.Note("SCCMhunter", "LDAP on port 389 with NTLM (this version offers no -signing)"))
+	return nil
 }
 
 func (SCCMHunter) showArgs() []string { return []string{"show", "-all"} }
@@ -119,7 +155,7 @@ func (m SCCMHunter) computeDetailLines(ctx context.Context, runtime *modules.Run
 		"Execution: enabled",
 		dependencyLine,
 		"Authentication: native AD credentials (-u/-p; accepted for this single-operator lab, redacted in previews, logs, and history)",
-		"Collection method: find then show -all over LDAPS (-ldaps)",
+		"Collection method: find then show -all over LDAPS (-ldaps); signed NTLM LDAP (-signing) when the DC serves no LDAPS",
 		fmt.Sprintf("Domain controller: %s (domain %s)", target, domain),
 		fmt.Sprintf("Discovered endpoints: %d stored, %d with a usable address%s", total, usable, describeRoles(detail)),
 		"Discovery output directory: " + outputDirectory(runtime, sccmHunterFolder),
@@ -197,13 +233,20 @@ func (m SCCMHunter) Run(ctx context.Context, runtime *modules.Runtime, sink modu
 	}
 
 	output := sink
-	if err := runCommand(ctx, program, append(append([]string(nil), base...), m.CommandArgs(runtime)...), runDirectory, home, output); err != nil {
+	transport := m.findTransport(ctx, runtime, program, base, status.Root, output)
+	watcher := modules.WatchFatalOutput(output, modules.FatalOutput{Tool: "SCCMhunter find", Fatal: sccmHunterFatal, Secret: runtime.Password})
+	if err := runCommand(ctx, program, append(append([]string(nil), base...), m.commandArgs(runtime, transport)...), runDirectory, home, watcher); err != nil {
 		// A non-zero exit is a discovery failure, which is not the same as a
 		// successful discovery with no results.
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		return fmt.Errorf("SCCMhunter find failed after %s: %w", time.Since(started).Round(time.Millisecond), err)
+	}
+	// SCCMhunter reports a failed LDAP connection and exits 0; its database is
+	// then empty, which must not read as "no SCCM infrastructure".
+	if err := watcher.Err(); err != nil {
+		return err
 	}
 
 	showOutput, showErr := runCaptured(ctx, program, append(append([]string(nil), base...), m.showArgs()...), runDirectory, home)

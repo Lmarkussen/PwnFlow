@@ -120,7 +120,8 @@ func TestRustHoundCommandUsesRuntimeScopeAndLdapOnly(t *testing.T) {
 }
 
 // LDAPS is a transport decision rather than a configuration value, so it is sent
-// for every run, including one with only part of the runtime configured.
+// for every run the DC serves LDAPS for, including one with only part of the
+// runtime configured. transport_test.go covers a DC without LDAPS.
 func TestRustHoundAlwaysRequestsLDAPS(t *testing.T) {
 	for _, runtime := range []*modules.Runtime{nil, {}, {Target: testTarget, Domain: testDomain, Username: "audituser", Password: "Sup3rSecret"}} {
 		args := (Module{}).CommandArgs(runtime)

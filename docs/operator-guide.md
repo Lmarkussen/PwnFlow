@@ -113,7 +113,24 @@ print it from a browser for a PDF. An existing report is never overwritten.
 
 `Ctrl+A` reports requested, eligible, authorization-required, skipped, executed, and analysis counts separately. It collects required values before execution and keeps credential-access, remote-admin, local-sudo, missing-input, and wider-scope entries visible with their reason. Declining a specific authorization continues the eligible remainder; it does not make the profile appear complete.
 
-LDAP-based modules prefer LDAPS. NetExec LDAP modules therefore pass `--port 636`, which is how the installed NetExec selects `ldaps://` for its LDAP protocol, while its SMB modules keep their defaults. Certipy `find` passes `-ldap-scheme ldaps -ldap-port 636`, and RustHound-CE passes `--ldaps`; none of these is downgraded to unsigned LDAP at runtime, and none requires extra certificate configuration. PwnFlow's own certificate trust decisions apply to its Go LDAP preflight only: each external tool verifies - or, for its own historical reasons, does not verify - the domain controller's certificate on its own, and PwnFlow neither changes nor claims to change that.
+LDAP-based modules prefer LDAPS. NetExec LDAP modules therefore pass `--port 636`, which is how the installed NetExec selects `ldaps://` for its LDAP protocol, while its SMB modules keep their defaults. Certipy `find` passes `-ldap-scheme ldaps -ldap-port 636`, SCCMhunter passes `-ldaps`, and RustHound-CE passes `--ldaps`; none requires extra certificate configuration.
+
+A domain controller without a certificate for LDAPS accepts the connection on 636 and then resets the TLS handshake, and every LDAPS-only tool would collect nothing. Before an LDAP tool starts, PwnFlow therefore completes one TLS handshake with the DC's LDAPS port (no bind, no credential; the answer is reused for five minutes). When the DC does not serve LDAPS, each tool switches to a protected alternative and writes an `[i] LDAPS is not served at …` line to its log saying which:
+
+| Tool | Fallback when the DC serves no LDAPS |
+|---|---|
+| NetExec LDAP modules | LDAP on 389 with NTLM (`--port 636` dropped) |
+| Certipy | `-ldap-scheme ldap -ldap-port 389`: NTLM with Certipy's default LDAP signing; `-no-ldap-signing` and `-ldap-simple-auth` are never passed |
+| SCCMhunter | LDAP on 389 with NTLM and `-signing` (when the installed version offers it) |
+| RustHound-CE | ADWS (`-t adws`, TCP 9389) when the build offers it and the port opens; otherwise LDAP on 389 with NTLM through `-H` and the NT hash derived from your password |
+
+RustHound-CE's plain-LDAP password login is a simple bind that sends the password in clear text; PwnFlow never uses it. If neither ADWS nor NTLM is possible, the module fails and says why.
+
+NetExec, Certipy and SCCMhunter exit 0 even when they never reached the directory. PwnFlow watches their output for the messages that mean that - NetExec's `LDAPs connection … failed` and outdated-workspace `Schema mismatch detected`, Certipy's `[-] Got error`, SCCMhunter's `Error connecting to LDAP server` - and records such a run as failed, quoting the line, so an empty artifact never reads as "nothing found". A NetExec run where any target logged in (`[+]`) is not failed because another target was unreachable; `Error retrieving TGT` (no Kerberos ticket for the assessment account, so no roasting happened) fails the run even after a login.
+
+NetExec LDAP modules also pass `--kdcHost <DC>`. AS-REP roasting and Kerberoasting otherwise locate the KDC by resolving the realm name, which fails on an assessment host that does not use the domain's DNS.
+
+PwnFlow runs NetExec with its own state directory, `~/.local/share/pwnflow/tools/NetExec/home` (`NXC_PATH`), unless you set `NXC_PATH` yourself. A NetExec you run by hand - often the distribution's older package - keeps `~/.nxc`, whose older workspace schema would otherwise stop PwnFlow's newer NetExec for whole protocols. The installer verifies NetExec against the same directory. PwnFlow's own certificate trust decisions apply to its Go LDAP preflight only: each external tool verifies - or, for its own historical reasons, does not verify - the domain controller's certificate on its own, and PwnFlow neither changes nor claims to change that.
 
 NetExec coverage follows the installed executable protocol by protocol: LDAP, SMB, WINRM, WMI, MSSQL, SSH, FTP, RDP, VNC, and NFS, each with its own transport, credential and domain flags, its native enumeration commands, and the `-M` modules that protocol advertises. A module is registered under the protocol that advertises it - so a capability that SMB and WMI both offer appears once - and the registry is compared against `nxc <protocol> --help` and `nxc <protocol> -L` by a test, so a registration can neither name a module the build does not advertise nor drop one it does without a recorded reason. The retired BloodHound collection registration and the LDAP modules the build marks `[REMOVED]` are gone. `docs/netexec-inventory.md` records the full matrix, what each module needs, which duplicates were removed and what replaced them, and which parts ran against an authorized lab.
 
@@ -354,7 +371,8 @@ The PwnFlow module under Active Directory always passes
 `-c LdapOnly` together with the target and domain supplied to PwnFlow at startup
 (`-d <domain> -i <target> --ldaps`), so the CLI's default `All` collection is
 never selected, the command always matches the operator's configuration, and
-the collection runs over LDAPS on port 636. JSON
+the collection runs over LDAPS on port 636 (ADWS or NTLM LDAP when the DC serves
+no LDAPS, as described above). JSON
 artifacts are written to
 `results/<domain>/Enumeration/RustHoundCE/artifacts/<run timestamp>/` so a later
 run never overwrites an earlier one, while the sanitized terminal log stays
@@ -412,7 +430,7 @@ default branch. The installer clones the repository, fetches
 already-verified checkout rather than reinstalling it. If the pull request cannot be
 fetched, the installer reports the git error and never substitutes another revision.
 
-**SCCMhunter** runs `find` and then `show -all` over LDAPS against the domain
+**SCCMhunter** runs `find` and then `show -all` over LDAPS (signed NTLM LDAP when the DC serves no LDAPS) against the domain
 controller supplied to PwnFlow, reads the tool's own database for structured records,
 and stores what it found — address, host name, SCCM role, and provenance — in the
 assessment's SQLite history, scoped to the assessment domain. Each run gets its own
@@ -478,8 +496,9 @@ Every module passes the target, domain, and credentials supplied to PwnFlow at
 startup. Certificate authorities, templates, and their configuration are read
 over LDAP, while Certipy's CA registry and Web Enrollment checks remain enabled
 so explicit CA-level conditions such as ESC8 are preserved. No member-machine
-collection is requested. The transport is pinned to LDAPS (`-ldap-scheme ldaps
--ldap-port 636`) and is never downgraded to unsigned LDAP, which is the
+collection is requested. The transport is LDAPS (`-ldap-scheme ldaps
+-ldap-port 636`) - signed NTLM LDAP on 389 when the DC serves no LDAPS - and is
+never downgraded to unsigned LDAP, which is the
 condition a signing-requiring controller would otherwise reject. The pinned flags
 express the intended scope; DNS resolution and LDAP referral handling remain
 Certipy's own behaviour, and Module Information states that they are not a

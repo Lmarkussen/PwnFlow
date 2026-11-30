@@ -1466,6 +1466,7 @@ exit 1`
  --version) echo "${MOCK_NETEXEC_VERSION:-1.5.1 - mock-upstream - aaaaaaaa}"; exit "${MOCK_NETEXEC_VERSION_EXIT:-0}";;
   esac
 if [ "$2" = "-L" ]; then
+ [ -n "$MOCK_NXC_PATH_LOG" ] && printf '%s\n' "$NXC_PATH" >> "$MOCK_NXC_PATH_LOG"
  [ "$MOCK_NETEXEC_MODULES" = failure ] && exit 1
  if [ "$MOCK_NETEXEC_MODULES" = missing ] && [ "$1" = smb ]; then echo '[*] enum_av only'; exit 0; fi
  if [ "$MOCK_NETEXEC_MODULES" = schema ] && [ "$1" = mssql ]; then echo "[-] Schema mismatch detected for table 'hosts' in protocol 'MSSQL'"; echo "[-] Then remove the MSSQL DB (rm -f mssql.db) and run nxc to initialize the new DB"; exit 0; fi
@@ -1824,6 +1825,35 @@ func TestInstallerNetExecModulesMatchRegistry(t *testing.T) {
 
 // An old NetExec workspace database is local state: the installer reports
 // it and does not reject the build as missing modules.
+// The installer verifies NetExec with the same state directory PwnFlow runs it
+// with, so the operator's ~/.nxc (often written by an older distribution
+// package) cannot hide modules from either.
+func TestInstallerVerifiesNetExecWithPwnFlowStateDirectory(t *testing.T) {
+	bin := t.TempDir()
+	mockNetExecUpstream(t, bin, false)
+	t.Setenv("NXC_PATH", "")
+	os.Unsetenv("NXC_PATH")
+	log := filepath.Join(t.TempDir(), "nxc-path.log")
+	t.Setenv("MOCK_NXC_PATH_LOG", log)
+	output, err := runInstaller(t, bin, "--with-netexec")
+	if err != nil || !strings.Contains(output, "PwnFlow modules available") {
+		t.Fatalf("%v %s", err, output)
+	}
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(os.Getenv("PWNFLOW_TOOLS_DIR"), "NetExec", "home")
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if line != want {
+			t.Fatalf("nxc -L ran with NXC_PATH=%q, want %q", line, want)
+		}
+	}
+	if info, err := os.Stat(want); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("state directory: %v %v", info, err)
+	}
+}
+
 func TestInstallerToleratesOldNetExecWorkspaceSchema(t *testing.T) {
 	bin := t.TempDir()
 	mockNetExecUpstream(t, bin, false)

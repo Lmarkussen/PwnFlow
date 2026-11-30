@@ -7,8 +7,10 @@
 // the pinned arguments express the intended collection scope rather than a
 // network boundary, and the module says so instead of implying one.
 //
-// The transport is pinned to LDAPS, which is Certipy's own default for `find`,
-// and is never silently downgraded to unsigned LDAP.
+// The transport is LDAPS, which is Certipy's own default for `find`. When the
+// domain controller serves no LDAPS (no certificate), the run uses LDAP on 389
+// with Certipy's default NTLM authentication and LDAP signing; it is never
+// downgraded to unsigned LDAP or a simple bind.
 package certipy
 
 import (
@@ -18,10 +20,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/pwnflow/pwnflow/internal/dependencies"
+	"github.com/pwnflow/pwnflow/internal/ldaptransport"
 	"github.com/pwnflow/pwnflow/internal/modules"
 	"github.com/pwnflow/pwnflow/internal/process"
 )
@@ -49,6 +53,12 @@ const (
 	// explicit and visible in the command preview.
 	ldapScheme = "ldaps"
 	ldapPort   = "636"
+
+	// fallbackScheme and fallbackPort are used only when the DC serves no
+	// LDAPS. Certipy signs LDAP by default; -no-ldap-signing and
+	// -ldap-simple-auth are never passed.
+	fallbackScheme = "ldap"
+	fallbackPort   = "389"
 )
 
 // baseOptions are the `find` arguments every module in this package relies on.
@@ -165,7 +175,7 @@ func (m Module) DetailLines(runtime *modules.Runtime) []string {
 		"Execution: enabled",
 		"Authentication: " + authNote,
 		"Collection scope: configured DC LDAP plus CA registry/Web Enrollment checks; no member-machine collection",
-		fmt.Sprintf("Transport: %s (explicit -ldap-scheme %s -ldap-port %s; never downgraded to unsigned LDAP)", strings.ToUpper(ldapScheme), ldapScheme, ldapPort),
+		fmt.Sprintf("Transport: %s (explicit -ldap-scheme %s -ldap-port %s; never downgraded to unsigned LDAP; signed NTLM LDAP on %s when the DC serves no LDAPS)", strings.ToUpper(ldapScheme), ldapScheme, ldapPort, fallbackPort),
 		"Filter: " + m.definition.FilterValue,
 		"Output directory: " + outputDirectory(runtime),
 		scopeNote,
@@ -263,7 +273,13 @@ func bindIdentity(runtime *modules.Runtime) string {
 // domain, DC address, and credentials come from the operator-supplied runtime,
 // so the module follows the configured assessment instead of any fixed lab.
 func (m Module) CommandArgs(runtime *modules.Runtime) []string {
-	return m.commandArgs(runtime, m.artifactPrefix(runtime, time.Now()))
+	ldaps := true
+	if runtime != nil {
+		if status, ok := ldaptransport.CachedLDAPS(runtime.Target, runtime.LDAPOptions); ok {
+			ldaps = status.Served
+		}
+	}
+	return m.commandArgs(runtime, m.artifactPrefix(runtime, time.Now()), ldaps)
 }
 
 // artifactPrefix names the report files Certipy writes into the run directory.
@@ -273,7 +289,7 @@ func (m Module) artifactPrefix(runtime *modules.Runtime, started time.Time) stri
 	return started.Format(runTimeLayout) + "_" + m.definition.SlugValue
 }
 
-func (m Module) commandArgs(runtime *modules.Runtime, prefix string) []string {
+func (m Module) commandArgs(runtime *modules.Runtime, prefix string, ldaps bool) []string {
 	args := []string{"find"}
 	if runtime != nil {
 		if target := strings.TrimSpace(runtime.Target); target != "" {
@@ -288,7 +304,11 @@ func (m Module) commandArgs(runtime *modules.Runtime, prefix string) []string {
 	}
 	args = append(args, "-stdout")
 	args = append(args, m.definition.Options...)
-	args = append(args, "-ldap-scheme", ldapScheme, "-ldap-port", ldapPort, "-json", "-text", "-output", prefix)
+	scheme, port := ldapScheme, ldapPort
+	if !ldaps {
+		scheme, port = fallbackScheme, fallbackPort
+	}
+	args = append(args, "-ldap-scheme", scheme, "-ldap-port", port, "-json", "-text", "-output", prefix)
 	return args
 }
 
@@ -324,11 +344,28 @@ func (m Module) Run(ctx context.Context, runtime *modules.Runtime, sink modules.
 	if err := os.MkdirAll(runDirectory, 0750); err != nil {
 		return fmt.Errorf("create Certipy artifact directory: %w", err)
 	}
-	command := process.Command(ctx, path, m.commandArgs(runtime, m.artifactPrefix(runtime, started))...)
+	ldaps := true
+	if runtime != nil {
+		status := ldaptransport.ProbeLDAPS(ctx, runtime.Target, runtime.LDAPOptions)
+		if ldaps = status.Served; !ldaps {
+			fmt.Fprintln(sink, status.Note("Certipy", "LDAP on port "+fallbackPort+" with NTLM and LDAP signing"))
+		}
+	}
+	command := process.Command(ctx, path, m.commandArgs(runtime, m.artifactPrefix(runtime, started), ldaps)...)
 	command.Dir = runDirectory
-	command.Stdout, command.Stderr = sink, sink
+	rules := modules.FatalOutput{Tool: "Certipy", Fatal: certipyFatal}
+	if runtime != nil {
+		rules.Secret = runtime.Password
+	}
+	watcher := modules.WatchFatalOutput(sink, rules)
+	command.Stdout, command.Stderr = watcher, watcher
 	if err := process.Wait(ctx, command); err != nil {
 		return fmt.Errorf("Certipy %s failed after %s: %w", m.definition.SlugValue, time.Since(started).Round(time.Millisecond), err)
 	}
-	return nil
+	return watcher.Err()
 }
+
+// certipyFatal is Certipy's top-level error handler: it prints "[-] Got error"
+// for an exception that ended the command - for example a reset LDAPS
+// handshake - and still exits 0.
+var certipyFatal = []*regexp.Regexp{regexp.MustCompile(`^\[-\] Got error`)}

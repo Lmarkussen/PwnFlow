@@ -539,6 +539,12 @@ PWNFLOW_NETEXEC_MODULES=(
 
 verify_netexec() {
   local executable="$1" revision="$2" listing version line found=0 version_status=0 entry
+  # PwnFlow runs NetExec with its own state directory (NXC_PATH) so a NetExec
+  # used by hand keeps ~/.nxc and its older workspace schema cannot hide modules.
+  # Verify against the same directory PwnFlow will use.
+  local NXC_PATH="${NXC_PATH:-$(pwnflow_tools_root)/NetExec/home}"
+  export NXC_PATH
+  mkdir -p -m 700 -- "${NXC_PATH}" || { echo "Cannot create the NetExec state directory ${NXC_PATH}" >&2; return 1; }
   if ! "${executable}" --help >/dev/null 2>&1; then
     echo "NetExec startup verification failed: revision=${revision}, executable=${executable}" >&2
     return 1

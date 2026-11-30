@@ -50,3 +50,36 @@ func selectedNetExec() (string, bool, error) {
 	}
 	return "", false, nil
 }
+
+// NetExecHome is the NetExec state directory PwnFlow runs NetExec with
+// (NXC_PATH): its configuration, workspace databases and logs. It sits beside
+// the managed NetExec installation.
+func NetExecHome() string {
+	roots := ToolRoots("NetExec")
+	if len(roots) == 0 {
+		return ""
+	}
+	return filepath.Join(roots[0], "home")
+}
+
+// ConfigureNetExecHome points every NetExec this process starts at PwnFlow's own
+// state directory, unless the operator already set NXC_PATH. A NetExec run by
+// hand - often the distribution's older package - keeps ~/.nxc; sharing it made
+// the newer managed NetExec stop on an outdated workspace schema, which silently
+// disabled whole protocols.
+func ConfigureNetExecHome() (string, error) {
+	if configured := strings.TrimSpace(os.Getenv("NXC_PATH")); configured != "" {
+		return configured, nil
+	}
+	home := NetExecHome()
+	if home == "" {
+		return "", fmt.Errorf("no home directory for the NetExec state directory")
+	}
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return "", fmt.Errorf("create NetExec state directory %s: %w", home, err)
+	}
+	if err := os.Setenv("NXC_PATH", home); err != nil {
+		return "", err
+	}
+	return home, nil
+}

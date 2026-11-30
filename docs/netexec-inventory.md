@@ -67,7 +67,7 @@ them apart:
 
 | Protocol | Command | Credentials passed | Domain passed | Transport note |
 |---|---|---|---|---|
-| LDAP | `nxc ldap <target>` | `-u`, `-p` | `-d` | always `--port 636`, which is how NetExec selects LDAPS |
+| LDAP | `nxc ldap <target>` | `-u`, `-p` | `-d` | `--port 636`, which is how NetExec selects LDAPS; dropped (LDAP on 389, NTLM) when the DC serves no LDAPS |
 | SMB | `nxc smb <target>` | `-u`, `-p` | `-d` | port 445 |
 | WINRM | `nxc winrm <target>` | `-u`, `-p` | `-d` | HTTP/HTTPS negotiation |
 | WMI | `nxc wmi <target>` | `-u`, `-p` | `-d` | DCOM/RPC, port 135 |
