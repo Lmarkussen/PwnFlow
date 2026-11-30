@@ -406,11 +406,11 @@ func (m Module) CommandPreview(runtime *modules.Runtime) string {
 	// and flags a module uses, so the credential is always marked, whatever the
 	// runtime happens to hold.
 	for index, argument := range args {
-		if index > 0 && args[index-1] == "-p" {
+		if index > 0 && (args[index-1] == "-p" || args[index-1] == "-H") {
 			args[index] = "[REDACTED]"
 			continue
 		}
-		if argument == runtime.Password && argument != "" {
+		if argument == runtime.Secret() && argument != "" {
 			args[index] = "[REDACTED]"
 		}
 	}
@@ -490,7 +490,9 @@ type protocolSpec struct {
 	domain      bool
 	username    bool
 	password    bool
-	trailing    []string
+	// hash marks a protocol whose NetExec login accepts -H (an NT hash).
+	hash     bool
+	trailing []string
 	// requiredHelpFlags are transport flags the installed build has to
 	// advertise for the protocol's registrations to be usable at all. They are
 	// checked against `nxc <protocol> --help`, so a build that changed the flag
@@ -506,21 +508,21 @@ const ldapSecurePort = "636"
 func spec(protocol modules.Protocol) protocolSpec {
 	switch protocol {
 	case modules.ProtocolLDAP:
-		return protocolSpec{command: "ldap", description: "LDAP over LDAPS (port " + ldapSecurePort + "; NTLM on 389 when the DC serves no LDAPS)", domain: true, username: true, password: true, trailing: []string{"--port", ldapSecurePort}, requiredHelpFlags: []string{"--port"}}
+		return protocolSpec{command: "ldap", description: "LDAP over LDAPS (port " + ldapSecurePort + "; NTLM on 389 when the DC serves no LDAPS)", domain: true, username: true, password: true, hash: true, trailing: []string{"--port", ldapSecurePort}, requiredHelpFlags: []string{"--port"}}
 	case modules.ProtocolSMB:
-		return protocolSpec{command: "smb", description: "SMB (port 445)", domain: true, username: true, password: true}
+		return protocolSpec{command: "smb", description: "SMB (port 445)", domain: true, username: true, password: true, hash: true}
 	case modules.ProtocolWinRM:
-		return protocolSpec{command: "winrm", description: "WinRM over HTTP/HTTPS", domain: true, username: true, password: true}
+		return protocolSpec{command: "winrm", description: "WinRM over HTTP/HTTPS", domain: true, username: true, password: true, hash: true}
 	case modules.ProtocolWMI:
-		return protocolSpec{command: "wmi", description: "WMI over DCOM/RPC (port 135)", domain: true, username: true, password: true}
+		return protocolSpec{command: "wmi", description: "WMI over DCOM/RPC (port 135)", domain: true, username: true, password: true, hash: true}
 	case modules.ProtocolMSSQL:
-		return protocolSpec{command: "mssql", description: "MSSQL (port 1433)", domain: true, username: true, password: true}
+		return protocolSpec{command: "mssql", description: "MSSQL (port 1433)", domain: true, username: true, password: true, hash: true}
 	case modules.ProtocolSSH:
 		return protocolSpec{command: "ssh", description: "SSH (port 22)", username: true, password: true}
 	case modules.ProtocolFTP:
 		return protocolSpec{command: "ftp", description: "FTP (port 21)", username: true, password: true}
 	case modules.ProtocolRDP:
-		return protocolSpec{command: "rdp", description: "RDP (port 3389)", domain: true, username: true, password: true}
+		return protocolSpec{command: "rdp", description: "RDP (port 3389)", domain: true, username: true, password: true, hash: true}
 	case modules.ProtocolVNC:
 		// VNC authenticates with a password only; the assessment username is not
 		// a VNC credential and is deliberately not passed.
@@ -574,7 +576,10 @@ func (m Module) commandArgs(runtime *modules.Runtime, ldaps bool) []string {
 		if protocol.username {
 			args = append(args, "-u", runtime.Username)
 		}
-		if protocol.password {
+		switch {
+		case protocol.password && protocol.hash && runtime.CredentialKind() == modules.CredentialNTHash:
+			args = append(args, "-H", runtime.NTHash)
+		case protocol.password:
 			args = append(args, "-p", runtime.Password)
 		}
 	}
@@ -653,7 +658,7 @@ func (m Module) ExecutionArtifactPath(resultsRoot string, started time.Time) str
 func (m Module) ExecutionArtifactTree() bool { return m.ID() == "smb-spider-plus" }
 
 func (m Module) Run(ctx context.Context, runtime *modules.Runtime, sink modules.OutputSink) (runErr error) {
-	authentication := security.NewNetExecAuthenticationSink(sink, runtime.Password)
+	authentication := security.NewNetExecAuthenticationSink(sink, runtime.Secret())
 	sink = authentication
 	executable, err := dependencies.NetExecExecutable(ctx)
 	if err != nil {
@@ -733,7 +738,7 @@ var netexecSuccess = []*regexp.Regexp{regexp.MustCompile(`\[\+\]`)}
 func fatalOutput(runtime *modules.Runtime) modules.FatalOutput {
 	rules := modules.FatalOutput{Tool: "NetExec", Fatal: netexecFatal, Success: netexecSuccess, AlwaysFatal: netexecAlwaysFatal}
 	if runtime != nil {
-		rules.Secret = runtime.Password
+		rules.Secret = runtime.Secret()
 	}
 	return rules
 }
@@ -1115,4 +1120,18 @@ func advertisesKDCHost() bool {
 		return true
 	}
 	return bytes.Contains(capability.help, []byte("--kdcHost"))
+}
+
+// CredentialKinds implements modules.CredentialSupporter: an anonymous query
+// sends no credential, and an NT hash is accepted where NetExec's protocol
+// login takes -H.
+func (m Module) CredentialKinds() []modules.CredentialKind {
+	protocol := spec(m.Protocol())
+	if m.definition.AnonymousValue || !protocol.password {
+		return []modules.CredentialKind{modules.CredentialPassword, modules.CredentialNTHash}
+	}
+	if protocol.hash {
+		return modules.PasswordOrHash
+	}
+	return modules.PasswordOnly
 }

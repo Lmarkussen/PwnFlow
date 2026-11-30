@@ -213,7 +213,7 @@ func fetchRegistryPolicyFile(ctx context.Context, runtime *modules.Runtime, auth
 	operation, cancel := context.WithTimeout(ctx, registryPolicyTimeout)
 	defer cancel()
 	remoteDir := strings.ReplaceAll(remotePath, "/", `\`)
-	cmd := exec.CommandContext(operation, "smbclient", "//"+runtime.Target+"/SYSVOL", "-A", authPath, "-c", fmt.Sprintf(`get "%s\%s" "%s"`, remoteDir, remote, local))
+	cmd := exec.CommandContext(operation, "smbclient", smbAuthArgs(runtime, "//"+runtime.Target+"/SYSVOL", "-A", authPath, "-c", fmt.Sprintf(`get "%s\%s" "%s"`, remoteDir, remote, local))...)
 	cmd.Dir = temp
 	output, runErr := cmd.CombinedOutput()
 	text := string(output)

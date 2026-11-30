@@ -36,6 +36,7 @@ func TestSimpleBindFormats(t *testing.T) {
 
 // fakeLDAP records the bind sequence and answers per mechanism.
 type fakeLDAP struct {
+	hashCalls  []string
 	ntlmErr    error
 	accepted   map[string]bool
 	ntlmCalls  int
@@ -44,6 +45,11 @@ type fakeLDAP struct {
 
 func (f *fakeLDAP) NTLMBind(_, _, _ string) error {
 	f.ntlmCalls++
+	return f.ntlmErr
+}
+
+func (f *fakeLDAP) NTLMBindWithHash(_, _, hash string) error {
+	f.hashCalls = append(f.hashCalls, hash)
 	return f.ntlmErr
 }
 
@@ -116,5 +122,17 @@ func TestBindFailureIsClassifiedAsAuthentication(t *testing.T) {
 	}
 	if Classify(err) != KindAuthentication {
 		t.Fatalf("classified as %q", Classify(err))
+	}
+}
+
+func TestHashLoginUsesNTLMWithTheHashAndNeverASimpleBind(t *testing.T) {
+	cfg := config.Config{Domain: "corp.example", Username: "audituser", NTHash: "31d6cfe0d16ae931b73c59d7e0c089c0"}
+	client := &fakeLDAP{}
+	if err := bindOverTLS(client, cfg); err != nil || len(client.hashCalls) != 1 || client.hashCalls[0] != cfg.NTHash || client.ntlmCalls != 0 {
+		t.Fatalf("err=%v hash=%v ntlm=%d", err, client.hashCalls, client.ntlmCalls)
+	}
+	refused := &fakeLDAP{ntlmErr: errors.New("refused"), accepted: map[string]bool{"audituser": true}}
+	if err := bindOverTLS(refused, cfg); err == nil || len(refused.simpleVals) != 0 {
+		t.Fatalf("hash login fell back to a simple bind: err=%v simple=%v", err, refused.simpleVals)
 	}
 }

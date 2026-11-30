@@ -40,6 +40,10 @@ func (r Runner) ExecuteWithBuffer(ctx context.Context, m modules.Module, runtime
 		result.Status, result.Err, result.Finished = "cancelled", err, time.Now()
 		return result
 	}
+	if ok, reason := modules.SupportsCredential(m, runtime); !ok {
+		result.Status, result.Err, result.Finished = "skipped", modules.SkipError{Reason: "SKIPPED — " + reason}, time.Now()
+		return result
+	}
 	if err := m.Check(ctx, runtime); err != nil {
 		result.Status, result.Err, result.Finished = statusForCheck(ctx, err), formatFailure("dependency check", err, r.Secrets), time.Now()
 		return result

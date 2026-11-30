@@ -10,6 +10,9 @@ import (
 
 type Config struct {
 	Target, Domain, Username, Password, Root string
+	// NTHash replaces Password when the operator logs in with an NT hash:
+	// 32 lower-case hex digits, set through ParseNTHash.
+	NTHash string
 	// InsecureSkipVerify skips LDAPS/StartTLS certificate verification. It is set
 	// only by the explicit operator flag and is never enabled by default.
 	InsecureSkipVerify bool
@@ -155,4 +158,32 @@ func ProjectRoot() (string, error) {
 		dir = parent
 	}
 	return filepath.Dir(exe), nil
+}
+
+var ntHashPattern = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
+
+// ParseNTHash accepts an NT hash as NT, :NT or LM:NT and returns the NT part
+// in lower case. The LM part is ignored: no supported Windows version stores
+// one.
+func ParseNTHash(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if index := strings.IndexByte(value, ':'); index >= 0 {
+		lm := value[:index]
+		if lm != "" && !ntHashPattern.MatchString(lm) {
+			return "", fmt.Errorf("the LM part of the hash is not 32 hex digits")
+		}
+		value = value[index+1:]
+	}
+	if !ntHashPattern.MatchString(value) {
+		return "", fmt.Errorf("an NT hash is 32 hex digits (NT, :NT or LM:NT)")
+	}
+	return strings.ToLower(value), nil
+}
+
+// Secret is the credential value to scrub from every display and record.
+func (c Config) Secret() string {
+	if c.Password != "" {
+		return c.Password
+	}
+	return c.NTHash
 }

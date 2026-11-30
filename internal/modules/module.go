@@ -302,6 +302,10 @@ type ElevationRequester interface {
 
 type Runtime struct {
 	Target, Domain, Username, Password, ResultsRoot string
+	// NTHash is the account's NT hash (32 lower-case hex digits) when the
+	// operator logs in with a hash instead of a password. Exactly one of
+	// Password and NTHash is set; see CredentialKind.
+	NTHash string
 	// AutomaticBatch distinguishes the curated automatic workflow from a manual
 	// module run. A missing NETWORKS option must never trigger discovery.
 	AutomaticBatch bool
@@ -495,4 +499,80 @@ type BatchInputPrerequisiteProvider interface {
 // secrets: the TUI renders them on every frame.
 type DetailProvider interface {
 	DetailLines(*Runtime) []string
+}
+
+// CredentialKind is how the assessment account authenticates.
+type CredentialKind string
+
+const (
+	CredentialPassword CredentialKind = "password"
+	CredentialNTHash   CredentialKind = "nt-hash"
+)
+
+// Label is the kind as an operator reads it.
+func (k CredentialKind) Label() string {
+	switch k {
+	case CredentialNTHash:
+		return "NT hash"
+	}
+	return "password"
+}
+
+// CredentialKind reports the credential the runtime carries.
+func (r *Runtime) CredentialKind() CredentialKind {
+	if r != nil && r.NTHash != "" && r.Password == "" {
+		return CredentialNTHash
+	}
+	return CredentialPassword
+}
+
+// Secret is the credential value every display, log and record must scrub.
+func (r *Runtime) Secret() string {
+	if r == nil {
+		return ""
+	}
+	if r.Password != "" {
+		return r.Password
+	}
+	return r.NTHash
+}
+
+// LMNTHash is the hash in the impacket LMHASH:NTHASH form with an empty LM
+// part (":<nt>"), which impacket-based tools accept.
+func (r *Runtime) LMNTHash() string {
+	if r == nil || r.NTHash == "" {
+		return ""
+	}
+	return ":" + r.NTHash
+}
+
+// CredentialSupporter is implemented by modules that authenticate with the
+// assessment account. A module that does not implement it uses no account
+// credential and runs with any kind.
+type CredentialSupporter interface {
+	CredentialKinds() []CredentialKind
+}
+
+// PasswordOnly is the CredentialKinds answer of a tool that takes nothing but
+// a password.
+var PasswordOnly = []CredentialKind{CredentialPassword}
+
+// PasswordOrHash is the CredentialKinds answer of a tool that takes a password
+// or an NT hash.
+var PasswordOrHash = []CredentialKind{CredentialPassword, CredentialNTHash}
+
+// SupportsCredential reports whether module can authenticate with the
+// runtime's credential, and if not, why.
+func SupportsCredential(module Module, runtime *Runtime) (bool, string) {
+	supporter, ok := module.(CredentialSupporter)
+	if !ok {
+		return true, ""
+	}
+	kind := runtime.CredentialKind()
+	for _, supported := range supporter.CredentialKinds() {
+		if supported == kind {
+			return true, ""
+		}
+	}
+	return false, "the tool cannot log in with an " + kind.Label()
 }

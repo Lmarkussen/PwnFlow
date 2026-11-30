@@ -252,7 +252,7 @@ func openClient(ctx context.Context, cfg config.Config, options Options, verific
 		}
 	}
 	if transport == LDAP {
-		if err := client.NTLMBind(cfg.Domain, cfg.Username, cfg.Password); err != nil {
+		if err := ntlmBind(client, cfg); err != nil {
 			client.Close()
 			return nil, err
 		}
@@ -401,7 +401,17 @@ func (b SystemBinder) timeout() time.Duration {
 // sequence can be exercised without a server.
 type ldapBinder interface {
 	NTLMBind(domain, username, password string) error
+	NTLMBindWithHash(domain, username, hash string) error
 	Bind(username, password string) error
+}
+
+// ntlmBind authenticates with the password, or with the NT hash when the
+// operator logs in with one.
+func ntlmBind(binder ldapBinder, cfg config.Config) error {
+	if cfg.Password == "" && cfg.NTHash != "" {
+		return binder.NTLMBindWithHash(cfg.Domain, cfg.Username, cfg.NTHash)
+	}
+	return binder.NTLMBind(cfg.Domain, cfg.Username, cfg.Password)
 }
 
 // Bind connects using the requested transport and performs the bind.
@@ -438,7 +448,7 @@ func (b SystemBinder) Bind(ctx context.Context, cfg config.Config, transport Tra
 		// process except through NTLM, which does not put it on the wire. A simple
 		// bind here would transmit it in the clear and would be refused by any
 		// controller that requires signing anyway.
-		return client.NTLMBind(cfg.Domain, cfg.Username, cfg.Password)
+		return ntlmBind(client, cfg)
 	}
 	return bindOverTLS(client, cfg)
 }
@@ -489,9 +499,13 @@ func handshakeTimeout(dialTimeout time.Duration, options Options) time.Duration 
 // against the assessment environment. The exchange stays bounded: one NTLM
 // attempt plus one simple bind per format, on the connection that already exists.
 func bindOverTLS(binder ldapBinder, cfg config.Config) error {
-	ntlmErr := binder.NTLMBind(cfg.Domain, cfg.Username, cfg.Password)
+	ntlmErr := ntlmBind(binder, cfg)
 	if ntlmErr == nil {
 		return nil
+	}
+	if cfg.Password == "" && cfg.NTHash != "" {
+		// A simple bind needs the password itself.
+		return fmt.Errorf("NTLM bind with the NT hash failed: %w", ntlmErr)
 	}
 	formats := simpleBindFormats(cfg.Username, cfg.Domain)
 	if len(formats) == 0 {

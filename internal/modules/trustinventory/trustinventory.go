@@ -112,7 +112,7 @@ func (m Module) Run(ctx context.Context, runtime *modules.Runtime, sink modules.
 }
 
 func ldapConfig(runtime *modules.Runtime) config.Config {
-	return config.Config{Target: runtime.Target, Domain: runtime.Domain, Username: runtime.Username, Password: runtime.Password}
+	return config.Config{Target: runtime.Target, Domain: runtime.Domain, Username: runtime.Username, Password: runtime.Password, NTHash: runtime.NTHash}
 }
 
 func domainDN(domain string) string {
@@ -322,3 +322,6 @@ func formatText(inventory Inventory) string {
 }
 
 var _ modules.Module = Module{}
+
+// CredentialKinds: the LDAP reads bind with NTLM, from a password or NT hash.
+func (Module) CredentialKinds() []modules.CredentialKind { return modules.PasswordOrHash }

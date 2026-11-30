@@ -195,3 +195,17 @@ func (m recoveringModule) Run(_ context.Context, _ *modules.Runtime, sink module
 	_, err := sink.Write([]byte(m.finding + "\n"))
 	return err
 }
+
+type passwordOnlyModule struct{ testModule }
+
+func (passwordOnlyModule) CredentialKinds() []modules.CredentialKind { return modules.PasswordOnly }
+func (passwordOnlyModule) Run(context.Context, *modules.Runtime, modules.OutputSink) error {
+	panic("a module that cannot use the credential was run")
+}
+
+func TestExecuteSkipsAModuleThatCannotUseTheCredential(t *testing.T) {
+	result := (Runner{BufferLimit: 100}).Execute(context.Background(), passwordOnlyModule{}, &modules.Runtime{NTHash: "31d6cfe0d16ae931b73c59d7e0c089c0"}, t.TempDir())
+	if result.Status != "skipped" || result.Err == nil || !strings.Contains(result.Err.Error(), "NT hash") {
+		t.Fatalf("status=%s err=%v", result.Status, result.Err)
+	}
+}

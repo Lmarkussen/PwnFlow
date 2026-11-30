@@ -1567,8 +1567,9 @@ func (m *model) runBatch(indices []int, name string) tea.Cmd {
 	m.outputFollow = true
 	runtime := m.moduleRuntime()
 	runtime.Password = m.cfg.Password
+	runtime.NTHash = m.cfg.NTHash
 	runtime.AutomaticBatch = name == "Default Enumeration"
-	r := runner.Runner{Secrets: []string{m.cfg.Password}, BufferLimit: 512 * 1024}
+	r := runner.Runner{Secrets: []string{m.cfg.Secret()}, BufferLimit: 512 * 1024}
 	m.batch.Start(m.ctx, items, runtime, m.cfg.ResultsRoot(), r)
 	return nil
 }

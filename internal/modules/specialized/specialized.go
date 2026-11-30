@@ -27,6 +27,9 @@ type Definition struct {
 	Enabled                                                    bool
 	Approval                                                   string
 	Options                                                    []string
+	// Credentials are the login kinds the tool accepts; nil means it uses no
+	// account credential (offline analysis).
+	Credentials []modules.CredentialKind
 }
 
 type Module struct{ definition Definition }
@@ -35,12 +38,12 @@ const outputRoot = "Enumeration/Specialized"
 
 func Modules() []Module {
 	return []Module{
-		{definition: Definition{IDValue: "bloodyad-writable", NameValue: "BloodyAD Writable Object Detail", ToolValue: "BloodyAD", SlugValue: "bloodyad-writable", Family: modules.ToolFamilyActiveDirectory, CategoryValue: modules.CategoryPermissionsAuditing, ProtocolValue: modules.ProtocolLDAP, Dependency: dependencies.BloodyAD, Enabled: true, DescriptionValue: "Reads effective writable permissions with get writable --detail. Preserves object DNs, types and writable attributes; permissions alone do not prove exploitation.", Args: bloodyADArgs}},
-		{definition: Definition{IDValue: "mssqlrelay-check", NameValue: "MSSQL Encryption Assessment", ToolValue: "mssqlrelay", SlugValue: "mssqlrelay-check", Family: modules.ToolFamilyNetwork, CategoryValue: modules.CategorySecurityAuditing, ProtocolValue: modules.ProtocolMSSQL, Dependency: dependencies.MSSQLRelay, Enabled: true, Options: []string{"MSSQL_TARGET"}, DescriptionValue: "Runs mssqlrelay check against the explicitly configured MSSQL target. This reads encryption and login configuration; relay, coercion and command execution are not invoked.", Args: mssqlRelayArgs}},
-		{definition: Definition{IDValue: "mssqlpwner-enumerate", NameValue: "MSSQL Linked-Server and Impersonation Enumeration", ToolValue: "MSSqlPwner", SlugValue: "mssqlpwner-enumerate", Family: modules.ToolFamilyNetwork, CategoryValue: modules.CategoryPermissionsAuditing, ProtocolValue: modules.ProtocolMSSQL, Dependency: dependencies.MSSqlPwner, Enabled: true, Options: []string{"MSSQL_TARGET"}, Approval: "enumerates linked-server and impersonation relationships through the explicitly selected MSSQL connection", DescriptionValue: "Runs MSSqlPwner enumerate only against the explicitly configured MSSQL target. It collects server, linked-server and impersonation relationship evidence; command execution, relay and write-capable modules are not registered.", Args: mssqlPwnerArgs}},
+		{definition: Definition{IDValue: "bloodyad-writable", Credentials: modules.PasswordOrHash, NameValue: "BloodyAD Writable Object Detail", ToolValue: "BloodyAD", SlugValue: "bloodyad-writable", Family: modules.ToolFamilyActiveDirectory, CategoryValue: modules.CategoryPermissionsAuditing, ProtocolValue: modules.ProtocolLDAP, Dependency: dependencies.BloodyAD, Enabled: true, DescriptionValue: "Reads effective writable permissions with get writable --detail. Preserves object DNs, types and writable attributes; permissions alone do not prove exploitation.", Args: bloodyADArgs}},
+		{definition: Definition{IDValue: "mssqlrelay-check", Credentials: modules.PasswordOrHash, NameValue: "MSSQL Encryption Assessment", ToolValue: "mssqlrelay", SlugValue: "mssqlrelay-check", Family: modules.ToolFamilyNetwork, CategoryValue: modules.CategorySecurityAuditing, ProtocolValue: modules.ProtocolMSSQL, Dependency: dependencies.MSSQLRelay, Enabled: true, Options: []string{"MSSQL_TARGET"}, DescriptionValue: "Runs mssqlrelay check against the explicitly configured MSSQL target. This reads encryption and login configuration; relay, coercion and command execution are not invoked.", Args: mssqlRelayArgs}},
+		{definition: Definition{IDValue: "mssqlpwner-enumerate", Credentials: modules.PasswordOrHash, NameValue: "MSSQL Linked-Server and Impersonation Enumeration", ToolValue: "MSSqlPwner", SlugValue: "mssqlpwner-enumerate", Family: modules.ToolFamilyNetwork, CategoryValue: modules.CategoryPermissionsAuditing, ProtocolValue: modules.ProtocolMSSQL, Dependency: dependencies.MSSqlPwner, Enabled: true, Options: []string{"MSSQL_TARGET"}, Approval: "enumerates linked-server and impersonation relationships through the explicitly selected MSSQL connection", DescriptionValue: "Runs MSSqlPwner enumerate only against the explicitly configured MSSQL target. It collects server, linked-server and impersonation relationship evidence; command execution, relay and write-capable modules are not registered.", Args: mssqlPwnerArgs}},
 		{definition: Definition{IDValue: "gpoparser-local", NameValue: "GPO Offline Analysis", ToolValue: "gpoParser", SlugValue: "gpoparser-local", Family: modules.ToolFamilyActiveDirectory, CategoryValue: modules.CategoryConfigurationAuditing, ProtocolValue: modules.ProtocolNA, Dependency: dependencies.GPOParser, Enabled: true, Options: []string{"SYSVOL", "LDAP_EXPORT"}, DescriptionValue: "Analyzes explicitly supplied SYSVOL and directory-export paths with gpoParser local. It does not contact the network or enrich an external graph database.", Args: gpoLocalArgs}},
-		{definition: Definition{IDValue: "gpoparser-remote", NameValue: "GPO Remote Analysis", ToolValue: "gpoParser", SlugValue: "gpoparser-remote", Family: modules.ToolFamilyActiveDirectory, CategoryValue: modules.CategoryConfigurationAuditing, ProtocolValue: modules.ProtocolLDAP, Dependency: dependencies.GPOParser, Enabled: true, Approval: "reads LDAP and SYSVOL policy data from the configured domain controller", DescriptionValue: "Runs gpoParser remote against the configured domain controller. The enrich mode and external database writes are not invoked.", Args: gpoRemoteArgs}},
-		{definition: Definition{IDValue: "ghostspn-audit", NameValue: "Ghost SPN Audit", ToolValue: "ghostSPN", SlugValue: "ghostspn-audit", Family: modules.ToolFamilyActiveDirectory, CategoryValue: modules.CategorySecurityAuditing, ProtocolValue: modules.ProtocolLDAP, Dependency: dependencies.GhostSPN, Enabled: true, DescriptionValue: "Audits SPNs through the configured domain controller and stores ghostSPN JSON output. It does not reclassify ordinary SPNs as Kerberoastable findings.", Args: ghostSPNArgs}},
+		{definition: Definition{IDValue: "gpoparser-remote", Credentials: modules.PasswordOrHash, NameValue: "GPO Remote Analysis", ToolValue: "gpoParser", SlugValue: "gpoparser-remote", Family: modules.ToolFamilyActiveDirectory, CategoryValue: modules.CategoryConfigurationAuditing, ProtocolValue: modules.ProtocolLDAP, Dependency: dependencies.GPOParser, Enabled: true, Approval: "reads LDAP and SYSVOL policy data from the configured domain controller", DescriptionValue: "Runs gpoParser remote against the configured domain controller. The enrich mode and external database writes are not invoked.", Args: gpoRemoteArgs}},
+		{definition: Definition{IDValue: "ghostspn-audit", Credentials: modules.PasswordOnly, NameValue: "Ghost SPN Audit", ToolValue: "ghostSPN", SlugValue: "ghostspn-audit", Family: modules.ToolFamilyActiveDirectory, CategoryValue: modules.CategorySecurityAuditing, ProtocolValue: modules.ProtocolLDAP, Dependency: dependencies.GhostSPN, Enabled: true, DescriptionValue: "Audits SPNs through the configured domain controller and stores ghostSPN JSON output. It does not reclassify ordinary SPNs as Kerberoastable findings.", Args: ghostSPNArgs}},
 		{definition: Definition{IDValue: "sccmsecrets-offline", NameValue: "SCCMSecrets Offline Artifact Analysis", ToolValue: "SCCMSecrets", SlugValue: "sccmsecrets-offline", Family: modules.ToolFamilySCCM, CategoryValue: modules.CategoryConfigurationAuditing, ProtocolValue: modules.ProtocolNA, Dependency: dependencies.SCCMSecrets, Enabled: false, Options: []string{"ARTIFACT"}, DescriptionValue: "Reserved for offline analysis of explicitly supplied SCCMSecrets output. Live policies/files workflows remain disabled because they can register or impersonate clients and retrieve protected deployment content.", Args: sccmOfflineArgs}},
 	}
 }
@@ -129,7 +132,7 @@ func (m Module) Run(ctx context.Context, runtime *modules.Runtime, sink modules.
 		runCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		defer cancel()
 		command := process.Command(runCtx, program, append(base, bloodyADArgs(runtime, "")...)...)
-		clean := security.NewCredentialSink(sink, runtime.Password)
+		clean := security.NewCredentialSink(sink, runtime.Secret())
 		command.Stdout, command.Stderr = clean, clean
 		runErr := process.Wait(runCtx, command)
 		if err := clean.Flush(); err != nil {
@@ -242,19 +245,28 @@ func semanticAssessmentError(moduleID string, output []byte) error {
 
 func (m Module) CommandPreview(runtime *modules.Runtime) string {
 	args := m.definition.Args(runtime, "<artifact>")
-	if runtime != nil && runtime.Password != "" {
+	if runtime != nil && runtime.Secret() != "" {
 		for index := range args {
-			args[index] = strings.ReplaceAll(args[index], runtime.Password, "<password>")
+			args[index] = strings.ReplaceAll(args[index], runtime.Secret(), "<credential>")
 		}
 	}
 	return m.Tool() + " " + strings.Join(args, " ")
 }
 
 func mssqlRelayArgs(r *modules.Runtime, _ string) []string {
-	return []string{"check", "-target", moduleTarget(r, "mssqlrelay-check"), "-u", r.Username + "@" + r.Domain, "-p", r.Password, "-windows-auth"}
+	args := []string{"check", "-target", moduleTarget(r, "mssqlrelay-check"), "-u", r.Username + "@" + r.Domain}
+	if r.CredentialKind() == modules.CredentialNTHash {
+		args = append(args, "-hashes", r.LMNTHash())
+	} else {
+		args = append(args, "-p", r.Password)
+	}
+	return append(args, "-windows-auth")
 }
 func mssqlPwnerArgs(r *modules.Runtime, _ string) []string {
-	return []string{"" + r.Domain + "/" + r.Username + ":" + r.Password + "@" + moduleTarget(r, "mssqlpwner-enumerate"), "-windows-auth", "enumerate"}
+	if r.CredentialKind() == modules.CredentialNTHash {
+		return []string{r.Domain + "/" + r.Username + "@" + moduleTarget(r, "mssqlpwner-enumerate"), "-hashes", r.LMNTHash(), "-windows-auth", "enumerate"}
+	}
+	return []string{r.Domain + "/" + r.Username + ":" + r.Password + "@" + moduleTarget(r, "mssqlpwner-enumerate"), "-windows-auth", "enumerate"}
 }
 
 func moduleTarget(r *modules.Runtime, id string) string {
@@ -267,6 +279,9 @@ func gpoLocalArgs(r *modules.Runtime, output string) []string {
 	return []string{"local", moduleOptionValue(r, "gpoparser-local", "SYSVOL"), moduleOptionValue(r, "gpoparser-local", "LDAP_EXPORT"), "-o", output}
 }
 func gpoRemoteArgs(r *modules.Runtime, output string) []string {
+	if r.CredentialKind() == modules.CredentialNTHash {
+		return []string{"remote", "-s", r.Target, "-d", r.Domain, "-u", r.Username, "-H", r.NTHash, "-o", output}
+	}
 	return []string{"remote", "-s", r.Target, "-d", r.Domain, "-u", r.Username, "-p", r.Password, "-o", output}
 }
 func ghostSPNArgs(r *modules.Runtime, output string) []string {
@@ -294,5 +309,18 @@ var _ modules.OptionDeclarer = Module{}
 var _ modules.ApprovalRequester = Module{}
 
 func bloodyADArgs(runtime *modules.Runtime, _ string) []string {
-	return []string{"-H", runtime.Target, "-d", runtime.Domain, "-u", runtime.Username, "-p", runtime.Password, "get", "writable", "--detail"}
+	// bloodyAD takes an NT hash through -p as LMHASH:NTHASH.
+	credential := runtime.Password
+	if runtime.CredentialKind() == modules.CredentialNTHash {
+		credential = runtime.LMNTHash()
+	}
+	return []string{"-H", runtime.Target, "-d", runtime.Domain, "-u", runtime.Username, "-p", credential, "get", "writable", "--detail"}
+}
+
+// CredentialKinds implements modules.CredentialSupporter.
+func (m Module) CredentialKinds() []modules.CredentialKind {
+	if m.definition.Credentials == nil {
+		return []modules.CredentialKind{modules.CredentialPassword, modules.CredentialNTHash}
+	}
+	return m.definition.Credentials
 }

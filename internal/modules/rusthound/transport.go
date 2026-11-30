@@ -75,6 +75,15 @@ func chooseTransport(ctx context.Context, runtime *modules.Runtime, path string,
 	if runtime == nil {
 		return transportLDAPS, nil
 	}
+	if runtime.CredentialKind() == modules.CredentialNTHash {
+		// RustHound-CE logs in with -H over NTLM on 389 whatever the transport
+		// flag says; there is no LDAPS or ADWS variant of a hash login.
+		fmt.Fprintln(sink, "[i] RustHound-CE: NT hash login, so LDAP on port 389 with NTLM")
+		lastTransport.Lock()
+		lastTransport.byTarget[strings.TrimSpace(runtime.Target)] = transportNTLM
+		lastTransport.Unlock()
+		return transportNTLM, nil
+	}
 	status := ldaptransport.ProbeLDAPS(ctx, runtime.Target, runtime.LDAPOptions)
 	choice := transportLDAPS
 	if !status.Served {

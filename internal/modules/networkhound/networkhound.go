@@ -491,7 +491,7 @@ func (m Module) commandArgs(runtime *modules.Runtime, runDirectory string) []str
 		"--dc", runtime.Target,
 		"--domain", runtime.Domain,
 		"--user", runtime.Username,
-		"--password", runtime.Password,
+		credentialFlag(runtime), runtime.Secret(),
 		"--output", filepath.Join(runDirectory, topologyOutput),
 		"--verbose",
 	}
@@ -502,7 +502,7 @@ func (m Module) commandArgs(runtime *modules.Runtime, runDirectory string) []str
 func (m Module) CommandPreview(runtime *modules.Runtime) string {
 	args := m.CommandArgs(runtime)
 	for index := range args {
-		if index > 0 && args[index-1] == "--password" {
+		if index > 0 && (args[index-1] == "--password" || args[index-1] == "--hashes") {
 			args[index] = redactedValue
 		}
 	}
@@ -902,3 +902,15 @@ func (m Module) ValidateOptionValue(key, value string) error {
 	}
 	return validateScope(value)
 }
+
+// credentialFlag is NetworkHound's option for the runtime's credential: an NT
+// hash goes to --hashes, which takes NT-only values.
+func credentialFlag(runtime *modules.Runtime) string {
+	if runtime.CredentialKind() == modules.CredentialNTHash {
+		return "--hashes"
+	}
+	return "--password"
+}
+
+// CredentialKinds: NetworkHound logs in with --password or --hashes.
+func (m Module) CredentialKinds() []modules.CredentialKind { return modules.PasswordOrHash }

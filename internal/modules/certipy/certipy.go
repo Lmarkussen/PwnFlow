@@ -155,6 +155,9 @@ func (m Module) Prerequisites() []string {
 	return []string{"Certipy AD CS executable (certipy-ad from Kali, or certipy from pipx)"}
 }
 func (m Module) RequiredPrivileges() []string { return nil }
+
+// CredentialKinds: Certipy logs in with -p or -hashes.
+func (m Module) CredentialKinds() []modules.CredentialKind { return modules.PasswordOrHash }
 func (m Module) OutputFile() string {
 	return filepath.Join(outputFolder, m.definition.SlugValue+".log")
 }
@@ -298,7 +301,10 @@ func (m Module) commandArgs(runtime *modules.Runtime, prefix string, ldaps bool)
 		if identity := bindIdentity(runtime); identity != "" {
 			args = append(args, "-u", identity)
 		}
-		if runtime.Password != "" {
+		switch {
+		case runtime.CredentialKind() == modules.CredentialNTHash:
+			args = append(args, "-hashes", runtime.LMNTHash())
+		case runtime.Password != "":
 			args = append(args, "-p", runtime.Password)
 		}
 	}
@@ -355,7 +361,7 @@ func (m Module) Run(ctx context.Context, runtime *modules.Runtime, sink modules.
 	command.Dir = runDirectory
 	rules := modules.FatalOutput{Tool: "Certipy", Fatal: certipyFatal}
 	if runtime != nil {
-		rules.Secret = runtime.Password
+		rules.Secret = runtime.Secret()
 	}
 	watcher := modules.WatchFatalOutput(sink, rules)
 	command.Stdout, command.Stderr = watcher, watcher

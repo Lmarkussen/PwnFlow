@@ -307,7 +307,7 @@ func (m PXEThief) Run(ctx context.Context, runtime *modules.Runtime, sink module
 		}
 		elevationNoted = m.noteElevation(elevated, elevationNoted, output)
 		fmt.Fprintln(output, "[i] No stored endpoint address for this assessment: running PXEThief mode 1 (DHCP PXE broadcast discovery) after explicit approval.")
-		if err := m.runOne(ctx, program, base, []string{"1"}, filepath.Join(runDirectory, "mode-1"), "mode-1", status.Root, runtime.Password, elevated, output); err != nil {
+		if err := m.runOne(ctx, program, base, []string{"1"}, filepath.Join(runDirectory, "mode-1"), "mode-1", status.Root, runtime.Secret(), elevated, output); err != nil {
 			return err
 		}
 		return nil
@@ -329,7 +329,7 @@ func (m PXEThief) Run(ctx context.Context, runtime *modules.Runtime, sink module
 		}
 		elevationNoted = m.noteElevation(elevated, elevationNoted, output)
 		fmt.Fprintf(output, "[i] %s (%s): PXEThief mode 2\n", endpoint.Address, endpoint.Role)
-		if err := m.runOne(ctx, program, base, []string{"2", endpoint.Address}, directory, endpoint.Address, status.Root, runtime.Password, elevated, output); err != nil {
+		if err := m.runOne(ctx, program, base, []string{"2", endpoint.Address}, directory, endpoint.Address, status.Root, runtime.Secret(), elevated, output); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}

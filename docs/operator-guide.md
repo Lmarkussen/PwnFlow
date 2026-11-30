@@ -4,6 +4,20 @@ PwnFlow is a Go-based Active Directory enumeration orchestrator for authorized a
 
 Unless `--password` is explicitly supplied, startup prompts for a password in raw terminal mode and displays one `*` per entered character. Backspace, Enter, and Ctrl+C are supported; terminal settings are restored on every exit path. Supplying passwords on command lines can expose them through process inspection and should be avoided on shared systems.
 
+### Logging in with an NT hash
+
+`--hash <NT>` (also `:NT` or `LM:NT`) replaces the password; it cannot be
+combined with `--password`, and no prompt is shown. Every credential-using tool
+gets its own hash option - NetExec `-H`, RustHound-CE `-H` (always LDAP on 389
+with NTLM, which is how RustHound-CE logs in with a hash), Certipy, SCCMhunter,
+RelayKing, MSSQLRelay and MSSqlPwner `-hashes :NT`, NetworkHound `--hashes`,
+gpoParser `-H`, bloodyAD `-p :NT`, smbclient `--pw-nt-hash` - and PwnFlow's own
+LDAP reads bind with NTLM using the hash (never a simple bind, which needs the
+password). A module whose tool cannot log in with a hash - GhostSPN, and the
+NetExec SSH, FTP and VNC checks - is left out of Default Enumeration and skipped
+when run by hand, with the reason. The hash is scrubbed from previews, logs and
+records like a password.
+
 ## Security model
 
 Passwords are read from a hidden terminal prompt, are never stored in SQLite or result metadata, and are redacted from command previews and credential-option arguments written to execution logs. Retained tool output remains evidence and may intentionally contain recovered material in the authorized original Finding/evidence views. NetExec currently requires its password argument for this operation; this unavoidable process-inspection limitation is documented here and the command is never passed through a shell. Use an isolated assessment host and restrict process visibility.

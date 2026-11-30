@@ -60,7 +60,10 @@ func (TrustedDomains) Description() string {
 func (TrustedDomains) Prerequisites() []string {
 	return []string{"rusthound-ce executable", "a RustHound-CE collection of the assessed domain", "an inbound or bidirectional trust of the assessed domain"}
 }
-func (TrustedDomains) RequiredPrivileges() []string     { return nil }
+func (TrustedDomains) RequiredPrivileges() []string { return nil }
+func (TrustedDomains) CredentialKinds() []modules.CredentialKind {
+	return modules.PasswordOrHash
+}
 func (TrustedDomains) OutputFile() string               { return trustedLogFile }
 func (TrustedDomains) Sensitivity() modules.Sensitivity { return modules.SensitivitySensitive }
 func (TrustedDomains) ReadOnly() bool                   { return true }
@@ -96,8 +99,8 @@ func (TrustedDomains) Check(ctx context.Context, runtime *modules.Runtime) error
 	if runtime == nil || strings.TrimSpace(runtime.Target) == "" || strings.TrimSpace(runtime.Domain) == "" || strings.TrimSpace(runtime.Username) == "" {
 		return fmt.Errorf("runtime target, domain and username are required")
 	}
-	if runtime.Password == "" {
-		return fmt.Errorf("a password is required: the trusted domain is reached with NTLM, derived from it")
+	if runtime.Secret() == "" {
+		return fmt.Errorf("a password or NT hash is required: the trusted domain is reached with NTLM")
 	}
 	dependency := dependencies.DefaultRegistry().CheckOne(ctx, dependencies.RustHoundCE)
 	if !dependency.Available {
@@ -122,7 +125,7 @@ func trustedRuntime(runtime *modules.Runtime, domain, dc string) *modules.Runtim
 	if !strings.ContainsAny(username, `@\`) {
 		username += "@" + strings.TrimSpace(runtime.Domain)
 	}
-	return &modules.Runtime{Domain: domain, Target: dc, Username: username, Password: runtime.Password}
+	return &modules.Runtime{Domain: domain, Target: dc, Username: username, Password: runtime.Password, NTHash: runtime.NTHash}
 }
 
 // trust is one trust of the assessed domain as RustHound-CE exported it.
