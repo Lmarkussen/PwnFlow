@@ -123,7 +123,7 @@ func tier0ObjectReason(object collectedObject, privileged map[string][]string) s
 	switch {
 	case strings.EqualFold(object.Type, "domains"):
 		return "domain object"
-	case strings.EqualFold(object.Type, "groups") && tier0PrivilegedGroupRIDs[rid]:
+	case strings.EqualFold(object.Type, "groups") && (tier0PrivilegedGroupRIDs[rid] || isTier0Group(object)):
 		return "privileged group"
 	case strings.EqualFold(object.Type, "groups") && len(privileged[object.ID]) > 0:
 		return "group nested in a privileged group"

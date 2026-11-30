@@ -13,28 +13,31 @@ import (
 
 	"github.com/pwnflow/pwnflow/internal/dependencies"
 	"github.com/pwnflow/pwnflow/internal/modules"
+	"github.com/pwnflow/pwnflow/internal/modules/trusteddomains"
 	"github.com/pwnflow/pwnflow/internal/process"
 )
 
 const (
-	trustedModuleID = "rusthound-ce-trusts"
+	trustedModuleID = trusteddomains.CollectorID
 	trustedLogFile  = "Enumeration/RustHoundCE/rusthound-ce-trusts.log"
 	// trustedRunSuffix marks a trusted-domain run directory.
-	trustedRunSuffix = "-trusts"
+	trustedRunSuffix = trusteddomains.RunSuffix
 
-	// TrustedDomainsOption narrows the trusted domains that are collected: a
-	// comma-separated list, "all" (the default: every domain the collected
-	// domain's trusts let the account authenticate to), or "none".
-	TrustedDomainsOption = "TRUSTED_DOMAINS"
+	// TrustedDomainsOption names the trusted domains that are in scope: a
+	// comma-separated list, or "all" for every domain the collected domain's
+	// trusts let the account authenticate to. Unset (or "none"), nothing is
+	// collected.
+	TrustedDomainsOption = trusteddomains.Option
 )
 
 // TrustedDomains collects the domains the assessed domain's trusts let the
 // supplied account authenticate to: an inbound or bidirectional trust means the
 // other domain trusts this one, so its domain controllers accept this account.
 //
-// Every such domain is collected by default. When another domain - often
-// another forest - is outside the engagement, TRUSTED_DOMAINS narrows the
-// collection to a list, or "none" turns it off. The trusts come from the RustHound-CE
+// Another domain - often another forest - is frequently outside the
+// engagement, so nothing is collected until TRUSTED_DOMAINS names the domains
+// (or "all"); without it the run is skipped and lists the domains it could
+// collect. The trusts come from the RustHound-CE
 // collection of the assessed domain, never from operator input alone, so the
 // module cannot be pointed at an arbitrary domain.
 //
@@ -52,7 +55,7 @@ func (TrustedDomains) Category() modules.Category     { return modules.CategoryE
 func (TrustedDomains) Tool() string                   { return "RustHound-CE" }
 func (TrustedDomains) Protocol() modules.Protocol     { return modules.ProtocolNA }
 func (TrustedDomains) Description() string {
-	return "RustHound-CE LdapOnly collection of the domains that trust the assessed domain (all of them unless TRUSTED_DOMAINS narrows it)."
+	return "RustHound-CE LdapOnly collection of the domains that trust the assessed domain (only those named in TRUSTED_DOMAINS, or all)."
 }
 func (TrustedDomains) Prerequisites() []string {
 	return []string{"rusthound-ce executable", "a RustHound-CE collection of the assessed domain", "an inbound or bidirectional trust of the assessed domain"}
@@ -75,7 +78,7 @@ func (TrustedDomains) RuntimeOptionKeys() []string {
 func (TrustedDomains) BatchPrerequisites() []string { return []string{moduleID} }
 
 func (TrustedDomains) DetailLines(runtime *modules.Runtime) []string {
-	scope := "Scope: every inbound or bidirectional trust (" + TrustedDomainsOption + " narrows it, none turns it off)"
+	scope := "Scope: no trusted domain named; the run is skipped and lists the domains it could collect"
 	if value, ok := runtime.ModuleOption(trustedModuleID, TrustedDomainsOption); ok {
 		scope = "Scope: " + TrustedDomainsOption + "=" + value
 	}
@@ -314,11 +317,8 @@ func (m TrustedDomains) Run(ctx context.Context, runtime *modules.Runtime, sink 
 	}
 	fmt.Fprintf(sink, "[i] Trusted domains that accept %s accounts: %s\n", strings.ToUpper(runtime.Domain), strings.Join(names, "; "))
 	option, ok := runtime.ModuleOption(trustedModuleID, TrustedDomainsOption)
-	if !ok {
-		option = "all"
-	}
-	if strings.EqualFold(strings.TrimSpace(option), "none") {
-		return modules.SkipError{Reason: fmt.Sprintf("SKIPPED — %s=none; trusted domains are not collected", TrustedDomainsOption)}
+	if !ok || strings.EqualFold(strings.TrimSpace(option), "none") {
+		return modules.SkipError{Reason: fmt.Sprintf("SKIPPED — trusted domains are often outside the engagement, so none is contacted unless named; when in scope, set --module-options %s.%s=%s (or all)", trustedModuleID, TrustedDomainsOption, available[0].Domain)}
 	}
 	selected, unknown := selectTrusts(available, option)
 	for _, name := range unknown {
@@ -340,6 +340,7 @@ func (m TrustedDomains) Run(ctx context.Context, runtime *modules.Runtime, sink 
 	// in the shared artifact folder; the findings engine relies on it.
 	runDirectory := Module{}.RunArtifactDirectory(runtime, started) + trustedRunSuffix
 	var collected, failed []string
+	var located []trusteddomains.Domain
 	for _, t := range selected {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -364,8 +365,13 @@ func (m TrustedDomains) Run(ctx context.Context, runtime *modules.Runtime, sink 
 			continue
 		}
 		collected = append(collected, t.Domain)
+		located = append(located, trusteddomains.Domain{Name: t.Domain, DCHost: host, DCAddress: address})
 	}
 	if len(collected) > 0 {
+		// The other trusted-domain modules query exactly these domains.
+		if err := trusteddomains.Write(runDirectory, located); err != nil {
+			return fmt.Errorf("record the collected trusted domains: %w", err)
+		}
 		if runtime.BatchArtifacts == nil {
 			runtime.BatchArtifacts = make(map[string]string)
 		}

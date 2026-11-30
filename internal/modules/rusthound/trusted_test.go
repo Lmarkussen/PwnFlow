@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/pwnflow/pwnflow/internal/modules"
+	"github.com/pwnflow/pwnflow/internal/modules/trusteddomains"
 )
 
 // writeDomainsExport writes a RustHound-CE domains.json: the collected domain
@@ -73,7 +74,7 @@ func TestTrustedDomainsNoneTurnsCollectionOff(t *testing.T) {
 	var output bytes.Buffer
 	err := (TrustedDomains{}).Run(context.Background(), runtime, &output)
 	var skip modules.SkipError
-	if !errors.As(err, &skip) || !strings.Contains(skip.Reason, "TRUSTED_DOMAINS=none") {
+	if !errors.As(err, &skip) || !strings.Contains(skip.Reason, "TRUSTED_DOMAINS=") {
 		t.Fatalf("expected a skip naming the option, got %v", err)
 	}
 	if !strings.Contains(output.String(), "PARTNER.TEST (Bidirectional, Forest)") || strings.Contains(output.String(), "OUTSIDE.TEST") {
@@ -81,23 +82,22 @@ func TestTrustedDomainsNoneTurnsCollectionOff(t *testing.T) {
 	}
 }
 
-func TestTrustedDomainsCollectsEveryTrustByDefault(t *testing.T) {
-	dir := t.TempDir()
-	writeFakeRustHound(t, dir, installedHelp, "exit 0")
-	t.Setenv("PATH", dir)
+func TestTrustedDomainsSkipsUntilScopeIsNamed(t *testing.T) {
+	runtime := trustedRuntimeFixture(t)
 	original := locateDC
 	t.Cleanup(func() { locateDC = original })
-	var asked []string
-	locateDC = func(_ context.Context, _, domain string) (string, string, error) {
-		asked = append(asked, domain)
-		return "dc1", "203.0.113.7", nil
+	locateDC = func(context.Context, string, string) (string, string, error) {
+		t.Fatal("a trusted DC was contacted without TRUSTED_DOMAINS")
+		return "", "", nil
 	}
-	runtime := trustedRuntimeFixture(t)
-	if err := (TrustedDomains{}).Run(context.Background(), runtime, &bytes.Buffer{}); err != nil {
-		t.Fatal(err)
+	var output bytes.Buffer
+	err := (TrustedDomains{}).Run(context.Background(), runtime, &output)
+	var skip modules.SkipError
+	if !errors.As(err, &skip) || !strings.Contains(skip.Reason, "rusthound-ce-trusts.TRUSTED_DOMAINS=LEGACY.TEST") {
+		t.Fatalf("expected a skip naming the option, got %v", err)
 	}
-	if strings.Join(asked, ",") != "LEGACY.TEST,PARTNER.TEST" {
-		t.Fatalf("collected %v", asked)
+	if !strings.Contains(output.String(), "PARTNER.TEST (Bidirectional, Forest)") {
+		t.Fatalf("collectable trusts not listed:\n%s", output.String())
 	}
 }
 
@@ -152,6 +152,10 @@ func TestTrustedDomainsCollectsOnlyTheNamedDomainWithNTLM(t *testing.T) {
 	if artifact == "" || filepath.Dir(artifact) != (Module{}).ArtifactDirectory(runtime) {
 		t.Fatalf("artifact %q is not a run directory beside the primary collection", artifact)
 	}
+	domains, err := trusteddomains.Load(runtime)
+	if err != nil || len(domains) != 1 || domains[0].Name != "PARTNER.TEST" || domains[0].DCAddress != "203.0.113.7" || domains[0].DCHost != "dc1.partner.test" {
+		t.Fatalf("collected domains not recorded for the other modules: %+v, %v", domains, err)
+	}
 }
 
 func TestTrustedDomainsFailsWhenNothingWasCollected(t *testing.T) {
@@ -179,5 +183,11 @@ func TestTrustedDomainsPreviewRedactsTheHash(t *testing.T) {
 	preview := (TrustedDomains{}).CommandPreview(runtime)
 	if strings.Contains(preview, ntHash("Sup3rSecret")) || !strings.Contains(preview, "-H "+redactedValue) || !strings.Contains(preview, "-d partner.test") {
 		t.Fatalf("preview %q", preview)
+	}
+}
+
+func TestTrustedDomainListIsNotARustHoundExport(t *testing.T) {
+	if strings.HasSuffix(strings.ToLower(trusteddomains.FileName), ".json") {
+		t.Fatalf("%s would be read as a RustHound-CE export", trusteddomains.FileName)
 	}
 }

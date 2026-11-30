@@ -89,6 +89,17 @@ var (
 	toolPowerUpSQL     = techniqueLink{"PowerUpSQL", "https://github.com/NetSPI/PowerUpSQL"}
 	mitreValidAccounts = techniqueLink{"MITRE ATT&CK T1078 — Valid Accounts", "https://attack.mitre.org/techniques/T1078/"}
 	mitreRemoteSvc     = techniqueLink{"MITRE ATT&CK T1210 — Exploitation of Remote Services", "https://attack.mitre.org/techniques/T1210/"}
+	thrSecurityGroups  = techniqueLink{"The Hacker Recipes — Security groups (DnsAdmins)", "https://www.thehacker.recipes/ad/movement/builtins/security-groups"}
+	semperisDnsAdmins  = techniqueLink{"Semperis — DnsAdmins revisited", "https://www.semperis.com/blog/dnsadmins-revisited/"}
+	lolbasDnscmd       = techniqueLink{"LOLBAS — Dnscmd", "https://lolbas-project.github.io/lolbas/Binaries/Dnscmd/"}
+	xpnAADConnect      = techniqueLink{"XPN — Azure AD Connect for red teamers", "https://blog.xpnsec.com/azuread-connect-for-redteam/"}
+	aadintOnPremAdmin  = techniqueLink{"AADInternals — On-prem admin to cloud", "https://aadinternals.com/post/on-prem_admin/"}
+	aadintKerberos     = techniqueLink{"AADInternals — Seamless SSO Kerberos tickets", "https://aadinternals.com/post/kerberos/"}
+	toolAADInternals   = techniqueLink{"AADInternals", "https://github.com/Gerenios/AADInternals"}
+	mitreSilverTicket  = techniqueLink{"MITRE ATT&CK T1558.002 — Silver Ticket", "https://attack.mitre.org/techniques/T1558/002/"}
+	thrPre2k           = techniqueLink{"The Hacker Recipes — Pre-Windows 2000 computers", "https://www.thehacker.recipes/ad/movement/builtins/pre-windows-2000-computers"}
+	trustedsecPre2k    = techniqueLink{"TrustedSec — Diving into pre-created computer accounts", "https://www.trustedsec.com/blog/diving-into-pre-created-computer-accounts"}
+	toolPre2k          = techniqueLink{"pre2k", "https://github.com/garrettfoster13/pre2k"}
 	mitreLSASS         = techniqueLink{"MITRE ATT&CK T1003.001 — LSASS Memory", "https://attack.mitre.org/techniques/T1003/001/"}
 )
 
@@ -136,9 +147,13 @@ var additionalTechniqueLinks = map[string][]techniqueLink{
 	"ntlm_policy_lm_hash_stored":                {thrNTLMCapture, toolResponder},
 	"ntlm_policy_wdigest_enabled":               {thrLSASS, toolMimikatz, mitreLSASS},
 	// SQL Server.
-	"mssql_impersonation_grant": {htMSSQLAD, thrMSSQL, toolMSSqlPwner, toolPowerUpSQL, mitreValidAccounts},
-	"mssql_linked_server":       {htMSSQLAD, thrMSSQL, toolMSSqlPwner, toolPowerUpSQL, mitreRemoteSvc},
-	"mssql_broad_group_login":   {htMSSQL, thrMSSQL, toolMSSqlPwner, mitreValidAccounts},
+	"mssql_impersonation_grant":       {htMSSQLAD, thrMSSQL, toolMSSqlPwner, toolPowerUpSQL, mitreValidAccounts},
+	"mssql_linked_server":             {htMSSQLAD, thrMSSQL, toolMSSqlPwner, toolPowerUpSQL, mitreRemoteSvc},
+	"ad_dnsadmins_members":            {thrSecurityGroups, semperisDnsAdmins, lolbasDnscmd},
+	"ad_entra_connect_sync_account":   {xpnAADConnect, aadintOnPremAdmin, toolAADInternals, mitreDCSync},
+	"ad_entra_seamless_sso_account":   {aadintKerberos, toolAADInternals, mitreSilverTicket},
+	"ad_account_precreated_computers": {thrPre2k, trustedsecPre2k, toolPre2k},
+	"mssql_broad_group_login":         {htMSSQL, thrMSSQL, toolMSSqlPwner, mitreValidAccounts},
 	// Credentials and secrets.
 	"ad_account_laps_password_readers":        {thrReadLAPS, toolPyLAPS},
 	"ad_account_gmsa_password_readers":        {thrReadGMSA, toolGMSADumper},

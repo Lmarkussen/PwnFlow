@@ -14,14 +14,14 @@ func TestDefaultEnumerationProfilePreservesBaseAndAddsAuthenticationChecks(t *te
 	want := []string{
 		"dns-nonsecure", "get-network", "obsolete", "sccm", "whoami", "asreproast", "kerberoasting", "ghostspn-audit",
 		"smb-server-info", "registry-sessions", "logged-on-users", "smb-gpp-autologin", "smb-gpp-password", "smb-aws-credentials", "get-info-users", "get-desc-users", "get-userPassword", "get-unixUserPassword",
-		"certipy-adcs-discovery", "rusthound-ce", "rusthound-ce-trusts", "sccmhunter", "pxethief", "networkhound-topology", "networkhound-scope-validation", "relayking-target-assessment", "relayking-domain-audit", "gpoparser-remote", "ad-gpo-registry-policies",
+		"certipy-adcs-discovery", "rusthound-ce", "rusthound-ce-trusts", "sccmhunter", "pxethief", "certipy-adcs-discovery-trusts", "dns-nonsecure-trusts", "obsolete-trusts", "get-info-users-trusts", "get-desc-users-trusts", "get-userPassword-trusts", "get-unixUserPassword-trusts", "networkhound-topology", "networkhound-scope-validation", "relayking-target-assessment", "relayking-domain-audit", "gpoparser-remote", "ad-gpo-registry-policies",
 		"ftp-auth-check", "rdp-auth-check", "ssh-auth-check", "vnc-auth-check", "wmi-auth-check", "winrm-auth-check",
 		"sphunter-tenant-discovery", "ad-writable-objects", "ftp-anonymous-access", "network-service-exposure", "smb-spider-plus", "smb-password-policy", "bloodyad-writable", "maq",
 		"ad-directory-settings", "smb-null-session", "smb-spooler", "smb-webdav",
 		"mssql-databases", "mssql-enum-logins", "mssql-enum-links", "mssql-enum-impersonate",
 	}
-	if len(defaultEnumerationModuleIDs) != 51 || len(want) != 51 {
-		t.Fatalf("Default Enumeration has %d entries, want 51", len(defaultEnumerationModuleIDs))
+	if len(defaultEnumerationModuleIDs) != 58 || len(want) != 58 {
+		t.Fatalf("Default Enumeration has %d entries, want 58", len(defaultEnumerationModuleIDs))
 	}
 	for index, id := range want {
 		if defaultEnumerationModuleIDs[index] != id {

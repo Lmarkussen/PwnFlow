@@ -28,11 +28,18 @@ func fullRegistry() []modules.Module {
 	}
 	registry.Register(rusthound.Module{})
 	registry.Register(rusthound.TrustedDomains{})
+	// The trusted-domain LDAP checks run after the trusted-domain collection
+	// that names their targets; outside Default Enumeration's plan unless a
+	// trusted domain is in scope.
+	for _, module := range netexec.TrustedDomainLDAPModules() {
+		registry.Register(module)
+	}
 	registry.Register(trustinventory.Module{})
 	registry.Register(directorysettings.Module{})
 	for _, module := range certipy.EnumerationModules() {
 		registry.Register(module)
 	}
+	registry.Register(certipy.TrustedDiscoveryModule())
 	registry.Register(sccm.SCCMHunter{Resolver: sccm.SystemResolver{}})
 	registry.Register(sccm.PXEThief{})
 	for _, module := range networkhound.EnumerationModules() {
@@ -63,8 +70,14 @@ func TestGlobalPlanUsesTheCuratedProfileWithTheNetworkTools(t *testing.T) {
 	for _, id := range defaultEnumerationModuleIDs {
 		if !selected[id] && !containsID(registered, plan.indices, id) {
 			found := false
+			name := id
+			for _, module := range registered {
+				if module.ID() == id {
+					name = module.Name()
+				}
+			}
 			for _, skipped := range plan.skipped {
-				if strings.HasPrefix(skipped, id+" ") {
+				if strings.HasPrefix(skipped, id+" ") || strings.HasPrefix(skipped, name+" (") {
 					found = true
 					break
 				}
