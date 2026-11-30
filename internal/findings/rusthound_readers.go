@@ -29,7 +29,7 @@ var (
 		"S-1-5-32-545": "Users", "S-1-5-32-546": "Guests",
 	}
 	broadReaderRIDs        = map[string]string{"513": "Domain Users", "514": "Domain Guests", "515": "Domain Computers"}
-	privilegedReaderSIDs   = map[string]bool{"S-1-5-18": true, "S-1-5-9": true, "S-1-5-32-544": true, "S-1-5-32-548": true, "S-1-5-32-549": true, "S-1-5-32-551": true}
+	privilegedReaderSIDs   = map[string]bool{"S-1-5-18": true, "S-1-5-9": true, "S-1-5-32-544": true, "S-1-5-32-548": true, "S-1-5-32-549": true, "S-1-5-32-550": true, "S-1-5-32-551": true}
 	privilegedReaderRIDs   = map[string]bool{"498": true, "512": true, "516": true, "518": true, "519": true, "521": true, "526": true, "527": true}
 	passwordReaderRightKey = map[string]string{"readlapspassword": "laps", "readgmsapassword": "gmsa"}
 )

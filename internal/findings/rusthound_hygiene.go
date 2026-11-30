@@ -177,6 +177,9 @@ func hygieneFindings(objects map[string]collectedObject, assessmentID, execution
 			if detail, stale := staleLogon(ctx, props); stale {
 				add("stale_enabled_computers", object, detail)
 			}
+			if detail, precreated := precreatedComputer(props); precreated {
+				add("precreated_computers", object, detail)
+			}
 			if types, known := encryptionTypes(props); known {
 				addEncryptionTypeConditions(add, object, types, false)
 			}
@@ -286,6 +289,12 @@ var groupedDefinitions = map[string]groupedDefinition{
 		condition:   "no logon recorded within 90 days",
 		description: "Enabled user accounts show no lastLogonTimestamp within 90 days of collection, or have never logged on and were created more than 90 days earlier. Unused enabled accounts widen the attack surface. lastLogonTimestamp replicates lazily and does not record every authentication type.",
 		severity:    "low",
+	},
+	"precreated_computers": {
+		findingType: "ad_account_precreated_computers", title: "Pre-created computer accounts never used", noun: "enabled non-DC computer(s)",
+		condition:   "never logged on and password never changed since creation",
+		description: "These enabled computer accounts have never logged on and their password was never changed after the account was created, so no machine ever joined with them. Accounts pre-created with \"Assign this computer account as a pre-Windows 2000 computer\" get a password equal to the lower-case computer name without the trailing $, and any account that knows the name can authenticate as the computer. Whether that option was used was not verified, and no authentication was attempted.",
+		severity:    "medium",
 	},
 	"stale_enabled_computers": {
 		findingType: "ad_account_stale_enabled_computers", title: "Stale enabled computer accounts", noun: "enabled computer(s)",
@@ -510,6 +519,34 @@ func krbtgtAgeFinding(ctx hygieneContext, object collectedObject) (storage.Findi
 // staleLogon reports whether an enabled account has no recent logon. An
 // account without lastLogonTimestamp counts only once it is older than the
 // window, so newly created accounts are not reported.
+// precreatedComputer reports a non-DC computer that never logged on and whose
+// password is unchanged since creation (within a minute), or was never set.
+func precreatedComputer(props map[string]json.RawMessage) (map[string]any, bool) {
+	if isDC, _ := rawBoolValue(props, "isdc"); isDC {
+		return nil, false
+	}
+	for _, key := range []string{"lastlogon", "lastlogontimestamp"} {
+		if value, known := rawIntValue(props, key); !known || value > 0 {
+			return nil, false
+		}
+	}
+	set, setKnown := rawIntValue(props, "pwdlastset")
+	created, createdKnown := rawIntValue(props, "whencreated")
+	if !setKnown || !createdKnown || created <= 0 {
+		return nil, false
+	}
+	detail := map[string]any{"created": time.Unix(created, 0).UTC().Format("2006-01-02"), "last_logon": "never"}
+	switch {
+	case set <= 0:
+		detail["password_last_set"] = "never"
+	case set-created >= -60 && set-created <= 60:
+		detail["password_last_set"] = "at creation"
+	default:
+		return nil, false
+	}
+	return detail, true
+}
+
 func staleLogon(ctx hygieneContext, props map[string]json.RawMessage) (map[string]any, bool) {
 	lastLogon, logonKnown := rawIntValue(props, "lastlogontimestamp")
 	if !logonKnown {
@@ -771,18 +808,12 @@ func trustAttributeNames(attributes int64) []string {
 const privilegedPasswordAge = 365 * 24 * time.Hour
 
 // privilegedMembership maps each principal to the privileged groups it
-// belongs to, directly or through nested groups. Privileged groups are
-// identified by well-known RID (Domain Admins, Enterprise Admins, Schema
-// Admins, Administrators, Account/Server/Backup Operators).
+// belongs to, directly or through nested groups. Privileged groups are the
+// Tier 0 groups of isTier0Group.
 func privilegedMembership(objects map[string]collectedObject) map[string][]string {
-	privilegedGroupRIDs := map[string]bool{"512": true, "518": true, "519": true, "544": true, "548": true, "549": true, "551": true}
 	result := map[string][]string{}
 	for _, object := range objects {
-		if !strings.EqualFold(object.Type, "groups") {
-			continue
-		}
-		rid := object.ID[strings.LastIndexByte(object.ID, '-')+1:]
-		if !privilegedGroupRIDs[rid] {
+		if !isTier0Group(object) {
 			continue
 		}
 		name := objectLabel(object)

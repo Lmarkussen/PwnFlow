@@ -338,7 +338,7 @@ func (m *Manager) analyze(queued queuedJob) {
 	case "rusthound-ce", "rusthound":
 		inputs, err = analyzeRustHoundJob(m.ctx, job)
 	case "certipy":
-		inputs, err = AnalyzeCertipy(m.ctx, job.ArtifactPath, job.AssessmentID, job.ExecutionID, job.ObservedAt)
+		inputs, err = analyzeCertipyArtifact(m.ctx, job.ArtifactPath, job.AssessmentID, job.ExecutionID, job.ObservedAt)
 	case "relayking":
 		inputs, err = AnalyzeRelayKing(m.ctx, job.ArtifactPath, job.AssessmentID, job.ExecutionID, job.ObservedAt)
 	case "pxethief":
@@ -395,6 +395,11 @@ func (m *Manager) analyze(queued queuedJob) {
 			parserInputs, err = AnalyzeNetExecSessions(m.ctx, job.ArtifactPath, job.AssessmentID, job.ExecutionID, job.ObservedAt)
 		} else if strings.Contains(lowerPath, "get_users_info") || strings.Contains(lowerPath, "get_users_description") {
 			parserInputs, err = AnalyzeNetExecCredentials(m.ctx, job.ArtifactPath, job.AssessmentID, job.ExecutionID, job.ObservedAt)
+			if err == nil && isTrustedDomainNetExecArtifact(job.ArtifactPath) {
+				// Accounts are named without their domain; a trusted domain's
+				// Administrator must not merge with the assessed domain's.
+				parserInputs, err = scopeNetExecLinesToDomain(job.ArtifactPath, parserInputs)
+			}
 		}
 		inputs = append(authInputs, securityInputs...)
 		inputs = append(inputs, policyInputs...)
@@ -803,6 +808,9 @@ func discoverArtifact(tool, outputPath string, completedAt time.Time) string {
 // associate a discovery execution with a later vulnerable-template report.
 func certipyArtifactForOutput(outputPath string) string {
 	baseName := strings.ToLower(filepath.Base(outputPath))
+	if strings.TrimSuffix(baseName, filepath.Ext(baseName)) == certipyTrustedSlug {
+		return certipyTrustedRunForOutput(outputPath)
+	}
 	if strings.HasSuffix(baseName, ".json") || strings.HasSuffix(baseName, ".txt") {
 		if fileExists(outputPath) {
 			return outputPath

@@ -77,6 +77,12 @@ func RegisteredModules() []modules.Module {
 	}
 	registry.Register(rusthound.Module{})
 	registry.Register(rusthound.TrustedDomains{})
+	// The trusted-domain LDAP checks run after the trusted-domain collection
+	// that names their targets; outside Default Enumeration's plan unless a
+	// trusted domain is in scope.
+	for _, module := range netexec.TrustedDomainLDAPModules() {
+		registry.Register(module)
+	}
 	registry.Register(trustinventory.Module{})
 	registry.Register(directorysettings.Module{})
 	registry.Register(gpoevidence.Module{})
@@ -84,6 +90,7 @@ func RegisteredModules() []modules.Module {
 	for _, module := range certipy.EnumerationModules() {
 		registry.Register(module)
 	}
+	registry.Register(certipy.TrustedDiscoveryModule())
 	// SCCMhunter is registered before PXEThief: a batch that selects both has to
 	// discover before it probes, and PXEThief consumes whatever the assessment's
 	// endpoint store holds when it runs.

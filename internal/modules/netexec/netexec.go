@@ -40,6 +40,7 @@ import (
 	"github.com/pwnflow/pwnflow/internal/ldaptransport"
 	"github.com/pwnflow/pwnflow/internal/modules"
 	"github.com/pwnflow/pwnflow/internal/modules/networkhound"
+	"github.com/pwnflow/pwnflow/internal/modules/trusteddomains"
 	"github.com/pwnflow/pwnflow/internal/process"
 	"github.com/pwnflow/pwnflow/internal/security"
 )
@@ -104,6 +105,10 @@ type Definition struct {
 	// FanOutValue targets every confirmed SMB endpoint instead of the
 	// configured domain controller; see endpointTargets.
 	FanOutValue bool
+	// TrustedDomainsValue targets the DCs of the trusted domains the
+	// RustHound-CE trusted-domain collection collected instead of the
+	// configured DC; see TrustedDomainLDAPModules.
+	TrustedDomainsValue bool
 }
 
 type Module struct{ definition Definition }
@@ -151,6 +156,9 @@ func (m Module) PlanApproval(runtime *modules.Runtime) (bool, string) {
 }
 
 func (m Module) BatchPrerequisites() []string {
+	if m.definition.TrustedDomainsValue {
+		return []string{trusteddomains.CollectorID}
+	}
 	if m.ID() == "smb-spider-plus" || m.definition.FanOutValue {
 		return []string{"networkhound-scope-validation"}
 	}
@@ -556,6 +564,9 @@ func (m Module) commandArgs(runtime *modules.Runtime, ldaps bool) []string {
 	if m.definition.FanOutValue {
 		args = append([]string{protocol.command}, m.endpointTargets(runtime)...)
 	}
+	if m.definition.TrustedDomainsValue {
+		args = append([]string{protocol.command}, trustedTargets(runtime)...)
+	}
 	switch {
 	case m.definition.AnonymousValue:
 		args = append(args, "-u", "", "-p", "")
@@ -578,7 +589,7 @@ func (m Module) commandArgs(runtime *modules.Runtime, ldaps bool) []string {
 		args = append(args, "-M", m.definition.ModuleName)
 	}
 	args = append(args, m.optionArgs(runtime)...)
-	if m.Protocol() == modules.ProtocolLDAP && !m.definition.AnonymousValue && advertisesKDCHost() && strings.TrimSpace(target) != "" {
+	if m.Protocol() == modules.ProtocolLDAP && !m.definition.AnonymousValue && !m.definition.TrustedDomainsValue && advertisesKDCHost() && strings.TrimSpace(target) != "" {
 		// Kerberos-based LDAP modules (AS-REP roasting, Kerberoasting) find the
 		// KDC by resolving the realm name. An assessment host that does not use
 		// the domain's DNS cannot, and NetExec then logs in over LDAP, fails every
@@ -664,9 +675,29 @@ func (m Module) Run(ctx context.Context, runtime *modules.Runtime, sink modules.
 		}
 		fmt.Fprintf(sink, "[i] SQL Server endpoints: %s\n", strings.Join(targets, ", "))
 	}
+	probeTarget := ""
+	if runtime != nil {
+		probeTarget = runtime.Target
+	}
+	if m.definition.TrustedDomainsValue {
+		domains, err := trusteddomains.Load(runtime)
+		if err != nil {
+			return err
+		}
+		if len(domains) == 0 {
+			return trusteddomains.NotCollected()
+		}
+		names := make([]string, 0, len(domains))
+		for _, domain := range domains {
+			names = append(names, domain.Name+" ("+domain.DCAddress+")")
+		}
+		fmt.Fprintf(sink, "[i] Trusted domains: %s\n", strings.Join(names, ", "))
+		// One transport for all of them: the first DC decides.
+		probeTarget = domains[0].DCAddress
+	}
 	ldaps := true
 	if m.Protocol() == modules.ProtocolLDAP && runtime != nil {
-		status := ldaptransport.ProbeLDAPS(ctx, runtime.Target, runtime.LDAPOptions)
+		status := ldaptransport.ProbeLDAPS(ctx, probeTarget, runtime.LDAPOptions)
 		if ldaps = status.Served; !ldaps {
 			fmt.Fprintln(sink, status.Note("NetExec", "LDAP on port 389 with NTLM authentication"))
 		}

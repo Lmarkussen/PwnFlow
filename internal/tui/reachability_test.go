@@ -152,7 +152,7 @@ func TestNonNetExecFamiliesUseDirectModuleNavigation(t *testing.T) {
 	want := map[modules.ToolFamily]int{
 		modules.ToolFamilyNetwork:         6,
 		modules.ToolFamilySCCM:            3,
-		modules.ToolFamilyADCS:            3,
+		modules.ToolFamilyADCS:            4,
 		modules.ToolFamilyActiveDirectory: 8,
 	}
 	for family, count := range want {

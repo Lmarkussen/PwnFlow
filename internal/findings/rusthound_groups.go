@@ -362,9 +362,14 @@ func privilegedGroupName(group groupObject) (string, bool) {
 	if !strings.HasPrefix(sid, domainSID+"-") {
 		return "", false
 	}
-	known := map[string]string{"512": "Domain Admins", "518": "Schema Admins", "519": "Enterprise Admins", "520": "Group Policy Creator Owners"}
-	privilege, ok := known[rid]
-	return privilege, ok
+	known := map[string]string{"512": "Domain Admins", "518": "Schema Admins", "519": "Enterprise Admins", "520": "Group Policy Creator Owners", "526": "Key Admins", "527": "Enterprise Key Admins"}
+	if privilege, ok := known[rid]; ok {
+		return privilege, true
+	}
+	if name := tier0NamedGroup(sid, group.SAM, group.Name); name != "" {
+		return name, true
+	}
+	return "", false
 }
 
 func groupFinding(assessmentID, executionID int64, group PrivilegedGroup, typ, title, evidence string, now time.Time) storage.FindingInput {
