@@ -99,3 +99,11 @@ func TestAttackPathsGroupFirst(t *testing.T) {
 		t.Fatalf("attack chains are not grouped first: %q %v", pathGroupName("attack_chain"), criticalDisplayGroupOrder)
 	}
 }
+
+func TestRoastAttackPathLinksKerberoasting(t *testing.T) {
+	finding := storage.Finding{FindingInput: storage.FindingInput{FindingType: "critical_projection_attack_chain", EvidenceJSON: `{"capability":"roast-lateral-control"}`}}
+	links := findingTechniqueReference(finding)
+	if !strings.Contains(links, "kerberoast") || !strings.Contains(links, "dacl") || strings.Contains(links, "ntlmrelayx") {
+		t.Fatalf("links %q", links)
+	}
+}
