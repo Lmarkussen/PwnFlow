@@ -271,6 +271,9 @@ func main() {
 			fail(err)
 		}
 		db, err := storage.Open(filepath.Join(cfg.ResultsRoot(), "enumeration.db"))
+		if err == nil {
+			db.SetAccount(storage.AccountName(cfg.Username, cfg.Domain))
+		}
 		if err != nil {
 			fail(err)
 		}
@@ -341,6 +344,9 @@ func main() {
 	cfg.ModuleOptions = moduleOptions
 	if *reanalyzeLatest {
 		db, err := storage.Open(filepath.Join(cfg.ResultsRoot(), "enumeration.db"))
+		if err == nil {
+			db.SetAccount(storage.AccountName(cfg.Username, cfg.Domain))
+		}
 		if err != nil {
 			fail(err)
 		}
@@ -416,6 +422,9 @@ func main() {
 		fmt.Fprintf(os.Stderr, "[i] LDAP bind over %s (%s)%s%s\n", connection.Transport, connection.Endpoint, identityNote, note)
 	}
 	db, err := storage.Open(filepath.Join(cfg.ResultsRoot(), "enumeration.db"))
+	if err == nil {
+		db.SetAccount(storage.AccountName(cfg.Username, cfg.Domain))
+	}
 	if err != nil {
 		fail(err)
 	}

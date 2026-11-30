@@ -59,6 +59,9 @@ type model struct {
 	runHistory              runHistory
 	runDiff                 runDiff
 	runDiffKnown            bool
+	observations            []storage.Observation
+	accountComparison       accountComparison
+	accountComparisonKnown  bool
 	findingSearchActive     bool
 	findingSearchQuery      string
 	findingResults          []storage.Finding

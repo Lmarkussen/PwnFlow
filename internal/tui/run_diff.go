@@ -52,11 +52,17 @@ func loadRunHistory(ctx context.Context, db *storage.DB, assessmentID int64) run
 }
 
 func latestCompletedRuns(runs []storage.Run) (latest, baseline storage.Run, ok bool) {
+	// The baseline is the previous run as the same account: a run as another
+	// account sees what that account can reach, which is not a change.
 	var completed []storage.Run
 	for _, run := range runs {
-		if strings.EqualFold(run.Status, "completed") {
-			completed = append(completed, run)
+		if !strings.EqualFold(run.Status, "completed") {
+			continue
 		}
+		if len(completed) > 0 && run.Account != completed[0].Account {
+			continue
+		}
+		completed = append(completed, run)
 	}
 	if len(completed) < 2 {
 		return storage.Run{}, storage.Run{}, false

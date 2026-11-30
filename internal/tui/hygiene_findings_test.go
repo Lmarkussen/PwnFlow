@@ -107,3 +107,12 @@ func TestRoastAttackPathLinksKerberoasting(t *testing.T) {
 		t.Fatalf("links %q", links)
 	}
 }
+
+func TestHostJoinAttackPathLinks(t *testing.T) {
+	for capability, want := range map[string]string{"entra-connect-admin": "azuread-connect", "laps-session-credentials": "readlapspassword", "mssql-sysadmin-session-credentials": "abusing-ad-mssql"} {
+		finding := storage.Finding{FindingInput: storage.FindingInput{FindingType: "critical_projection_attack_chain", EvidenceJSON: `{"capability":"` + capability + `"}`}}
+		if links := findingTechniqueReference(finding); !strings.Contains(links, want) {
+			t.Fatalf("%s links %q", capability, links)
+		}
+	}
+}

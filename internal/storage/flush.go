@@ -104,6 +104,7 @@ func FlushAssessment(ctx context.Context, databasePath, domain, target, backupDi
 		args  []any
 	}{
 		{`DELETE FROM finding_evidence WHERE finding_id IN (SELECT id FROM findings WHERE assessment_id=?)`, []any{assessmentID}},
+		{`DELETE FROM finding_observations WHERE finding_id IN (SELECT id FROM findings WHERE assessment_id=?)`, []any{assessmentID}},
 		{`DELETE FROM findings WHERE assessment_id=?`, []any{assessmentID}},
 		{`DELETE FROM analysis_jobs WHERE assessment_id=?`, []any{assessmentID}},
 		{`DELETE FROM executions WHERE target_id=?`, []any{assessmentID}},

@@ -50,6 +50,19 @@ same tools, the same exclusions. The account's NT hash is not requested. PKINIT
 needs a domain controller with a certificate for Kerberos authentication; when
 the DC cannot do PKINIT, startup stops with Certipy's error.
 
+### Running as several accounts
+
+Run PwnFlow again with another `--username` (and its credential) against the
+same domain: the results go into the same assessment, and every execution, run
+and Finding sighting records the account. A Finding counts as no longer present
+only when a later run **as the same account** stops reporting it, so a second
+account that reaches less never retires what the first one saw, and the
+"changes since the previous run" compare runs of one account. When two or more
+accounts have run, the Findings view shows a one-line summary and the report
+(`--report`) adds an *Account comparison*: the Findings only one account
+currently sees - typically administrative access, sessions, SQL logins and
+collected roast material - and how many every account shares.
+
 ## Security model
 
 Passwords are read from a hidden terminal prompt, are never stored in SQLite or result metadata, and are redacted from command previews and credential-option arguments written to execution logs. Retained tool output remains evidence and may intentionally contain recovered material in the authorized original Finding/evidence views. NetExec currently requires its password argument for this operation; this unavoidable process-inspection limitation is documented here and the command is never passed through a shell. Use an isolated assessment host and restrict process visibility.

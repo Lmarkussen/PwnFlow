@@ -369,6 +369,7 @@ func (m *model) setFindingRows(rows []storage.Finding) {
 // the operator asks to see them.
 func (m *model) applyFindingRows() {
 	m.runDiff, m.runDiffKnown = computeRunDiff(m.findingLoadedRows, m.runHistory)
+	m.accountComparison, m.accountComparisonKnown = compareAccounts(m.findingLoadedRows, m.observations)
 	rows := make([]storage.Finding, 0, len(m.findingLoadedRows))
 	m.notReobservedHidden = 0
 	for _, row := range m.findingLoadedRows {
@@ -423,6 +424,7 @@ func (m *model) refreshFindings() {
 		}
 		m.collectionGaps, _ = loadCollectionGaps(m.ctx, m.db, m.targetID, m.cfg.ResultsRoot(), rows)
 		m.runHistory = loadRunHistory(m.ctx, m.db, m.targetID)
+		m.observations, _ = m.db.ListObservations(m.ctx, m.targetID)
 		m.setFindingRows(rows)
 		m.findingsAnalysisStatus = findingsStatusLabel(m.db, m.ctx, m.targetID)
 		m.findingsLoaded = true
@@ -2900,6 +2902,12 @@ func findingTechniqueReference(finding storage.Finding) string {
 			return "The Hacker Recipes — NTLM relay\nhttps://www.thehacker.recipes/ad/movement/ntlm/relay"
 		case strings.Contains(typ, "credential_disclosure"):
 			return "The Hacker Recipes — SCCM / MECM\nhttps://www.thehacker.recipes/ad/movement/sccm-mecm/"
+		case strings.Contains(typ, "attack_chain") && metadataString(findingMetadata(finding), "capability") == "entra-connect-admin":
+			return "XPN — Azure AD Connect for red teamers\nhttps://blog.xpnsec.com/azuread-connect-for-redteam/\nAADInternals — On-prem admin to cloud\nhttps://aadinternals.com/post/on-prem_admin/\nThe Hacker Recipes — DCSync\nhttps://www.thehacker.recipes/ad/movement/credentials/dumping/dcsync"
+		case strings.Contains(typ, "attack_chain") && metadataString(findingMetadata(finding), "capability") == "laps-session-credentials":
+			return "The Hacker Recipes — ReadLAPSPassword\nhttps://www.thehacker.recipes/ad/movement/dacl/readlapspassword\nThe Hacker Recipes — LSASS secrets\nhttps://www.thehacker.recipes/ad/movement/credentials/dumping/lsass"
+		case strings.Contains(typ, "attack_chain") && metadataString(findingMetadata(finding), "capability") == "mssql-sysadmin-session-credentials":
+			return "HackTricks — MSSQL AD abuse (impersonation, xp_cmdshell)\nhttps://book.hacktricks.wiki/en/windows-hardening/active-directory-methodology/abusing-ad-mssql.html\nThe Hacker Recipes — LSASS secrets\nhttps://www.thehacker.recipes/ad/movement/credentials/dumping/lsass"
 		case strings.Contains(typ, "attack_chain") && strings.HasPrefix(metadataString(findingMetadata(finding), "capability"), "roast-"):
 			links := "The Hacker Recipes — Kerberoasting\nhttps://www.thehacker.recipes/ad/movement/kerberos/roasting/kerberoast\nThe Hacker Recipes — AS-REP Roasting\nhttps://www.thehacker.recipes/ad/movement/kerberos/roasting/asreproast"
 			if metadataString(findingMetadata(finding), "capability") != "roast-privileged" {
@@ -5349,6 +5357,14 @@ func (m *model) findingCategoryOverview(width int) string {
 			line += "; D lists them."
 		}
 		content.WriteString(infoBlueStyle().Render(line) + "\n")
+	}
+	if m.accountComparisonKnown {
+		parts := make([]string, 0, len(m.accountComparison.Accounts))
+		for _, account := range m.accountComparison.Accounts {
+			parts = append(parts, fmt.Sprintf("%s: %d only", account, len(m.accountComparison.Only[account])))
+		}
+		line := fmt.Sprintf("ACCOUNTS: %s; %d shared. The report (--report) lists what only one account sees.", strings.Join(parts, " · "), m.accountComparison.Shared)
+		content.WriteString(infoBlueStyle().Render(truncateFinding(line, max(20, width-4))) + "\n")
 	}
 	if m.notReobservedHidden > 0 {
 		content.WriteString(dim.Render(fmt.Sprintf("%d Finding(s) not re-observed by the latest run of their module are hidden; H shows them.", m.notReobservedHidden)) + "\n")
