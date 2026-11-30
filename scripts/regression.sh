@@ -17,6 +17,7 @@
 #   PWNFLOW_DC_IP=...  PWNFLOW_DOMAIN=...  PWNFLOW_USERNAME=...  PWNFLOW_PASSWORD=...
 #   PWNFLOW_INSECURE_SKIP_VERIFY=1   (optional)
 #   PWNFLOW_EXTRA_PATH=...           (optional, prepended to PATH for the tools)
+#   PWNFLOW_MODULE_OPTIONS='id.KEY=VALUE ...'  (optional, one --module-options each)
 #
 # Expectations file, one per line ('#' starts a comment):
 #   present <finding_type> [<text in the affected object or title>]
@@ -130,6 +131,8 @@ run() {
   make -C "$root" build >/dev/null
   local args=(--dc-ip "$PWNFLOW_DC_IP" --domain "$PWNFLOW_DOMAIN" --username "$PWNFLOW_USERNAME" --password "$PWNFLOW_PASSWORD")
   [[ "${PWNFLOW_INSECURE_SKIP_VERIFY:-0}" == 1 ]] && args+=(--insecure-skip-verify)
+  local option
+  for option in ${PWNFLOW_MODULE_OPTIONS:-}; do args+=(--module-options "$option"); done
   local command
   printf -v command '%q ' "$root/bin/pwnflow" "${args[@]}"
   tmux kill-session -t "$session" 2>/dev/null || true

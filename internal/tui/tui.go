@@ -76,6 +76,7 @@ func RegisteredModules() []modules.Module {
 		registry.Register(module)
 	}
 	registry.Register(rusthound.Module{})
+	registry.Register(rusthound.TrustedDomains{})
 	registry.Register(trustinventory.Module{})
 	registry.Register(directorysettings.Module{})
 	registry.Register(gpoevidence.Module{})

@@ -638,6 +638,13 @@ func jobKey(job Job) string {
 // DiscoverArtifact chooses only the newest run-scoped artifact. It never scans
 // the whole historical results tree and therefore cannot re-analyze old runs as
 // a side effect of a new execution.
+// RustHound-CE trusted-domain runs: the log name and the run directory suffix
+// (see the rusthound module's TrustedDomains).
+const (
+	rustHoundTrustedLogSuffix = "-trusts.log"
+	rustHoundTrustedRunSuffix = "-trusts"
+)
+
 func DiscoverArtifact(tool, outputPath string) string {
 	return discoverArtifact(tool, outputPath, time.Time{})
 }
@@ -729,13 +736,25 @@ func discoverArtifact(tool, outputPath string, completedAt time.Time) string {
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() > entries[j].Name() })
 	if strings.EqualFold(tool, "rusthound-ce") || strings.EqualFold(tool, "rusthound") {
+		// The assessed domain's collection and the trusted-domain collection
+		// share the artifact folder; their run directories are told apart by
+		// the trusted run's suffix, not by time, since both can start within
+		// the same second.
+		trustedRun := strings.HasSuffix(strings.ToLower(filepath.Base(outputPath)), rustHoundTrustedLogSuffix)
+		kept := entries[:0]
+		for _, entry := range entries {
+			if strings.HasSuffix(entry.Name(), rustHoundTrustedRunSuffix) == trustedRun {
+				kept = append(kept, entry)
+			}
+		}
+		entries = kept
 		if !completedAt.IsZero() {
 			const layout = "20060102-150405"
 			for _, entry := range entries {
 				if !entry.IsDir() {
 					continue
 				}
-				stamp, parseErr := time.ParseInLocation(layout, entry.Name(), completedAt.Location())
+				stamp, parseErr := time.ParseInLocation(layout, strings.TrimSuffix(entry.Name(), rustHoundTrustedRunSuffix), completedAt.Location())
 				if parseErr == nil && !stamp.After(completedAt) {
 					return filepath.Join(base, entry.Name())
 				}

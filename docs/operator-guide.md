@@ -176,7 +176,8 @@ Print Spooler and WebClient services answer on the domain controller), the
 MSSQL enumeration (databases, logins, linked servers and impersonation grants
 on every SQL Server NetworkHound confirmed on TCP/1433; skipped when none
 answers; `MSSQL_ENDPOINTS` names exact hosts for a manual run), one
-unfiltered Certipy AD CS discovery, RustHound-CE, the GPO registry settings read
+unfiltered Certipy AD CS discovery, RustHound-CE and its trusted-domain
+collection (see below), the GPO registry settings read
 (each GPO's Registry.pol and preference Registry.xml for LLMNR, NetBIOS, mDNS,
 IPv6 and WSUS), the AD Directory Settings read
 (dSHeuristics, an unauthenticated LDAP search, DNS zone ACLs), SCCMhunter,
@@ -194,10 +195,23 @@ to run by hand. Remote-admin, credential
 material, local-sudo, missing-input and wider-scope operations remain explicitly
 gated; declined items are recorded and the eligible remainder continues.
 
+Trusted domains are collected too. RustHound-CE's collection of the assessed
+domain lists its trusts; the inbound and bidirectional ones are domains whose
+DCs accept this domain's accounts, and the `rusthound-ce-trusts` step collects
+each of them. When another domain - often another forest - is outside the
+engagement, narrow it with
+`--module-options rusthound-ce-trusts.TRUSTED_DOMAINS=PARTNER.EXAMPLE` (a
+comma-separated list) or turn it off with `TRUSTED_DOMAINS=none`. A named
+domain that is not such a trust is refused. Each DC is located through the
+assessed DC's DNS, and the collection uses LDAP on 389 with NTLM: a trusted
+forest's DC rejects a simple bind with this domain's credentials. The trusted
+domain's results are analyzed like the assessed domain's - its own users,
+groups, ACLs, delegation, password policy and trusts.
+
 Masscan is deliberately excluded from this profile. Run it manually with
 `Enter` after entering and approving its target and port inputs.
 
-The protected profile contains exactly 50 modules. Its order is defined
+The protected profile contains exactly 51 modules. Its order is defined
 explicitly in `internal/tui/plan.go`; GhostSPN (`ghostspn-audit`) immediately
 follows Kerberoasting. This count and ordering are part of the assessment
 workflow contract, not a documentation-only list.

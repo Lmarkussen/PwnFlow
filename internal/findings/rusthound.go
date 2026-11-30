@@ -632,6 +632,16 @@ func rawStringSlice(fields map[string]json.RawMessage, key string) []string {
 // such as Pre-Windows 2000 Compatible Access once with its members and once
 // with an empty member list; keeping only the later copy would lose them.
 func mergeDuplicateObject(existing, incoming collectedObject) collectedObject {
+	// Each domain's collection carries a placeholder for every domain it
+	// trusts; the domain's own collection replaces it, whichever is read first.
+	if existing.Type == "domains" || incoming.Type == "domains" {
+		if uncollectedDomain(incoming.Properties) && !uncollectedDomain(existing.Properties) {
+			return existing
+		}
+		if uncollectedDomain(existing.Properties) && !uncollectedDomain(incoming.Properties) {
+			return incoming
+		}
+	}
 	members := append(groupMemberIDs(existing), groupMemberIDs(incoming)...)
 	if len(members) == 0 || incoming.Top == nil {
 		if len(groupMemberIDs(existing)) > 0 && len(groupMemberIDs(incoming)) == 0 {
