@@ -241,7 +241,7 @@ func (m SCCMHunter) Run(ctx context.Context, runtime *modules.Runtime, sink modu
 
 	output := sink
 	transport := m.findTransport(ctx, runtime, program, base, status.Root, output)
-	watcher := modules.WatchFatalOutput(output, modules.FatalOutput{Tool: "SCCMhunter find", Fatal: sccmHunterFatal, Secret: runtime.Secret()})
+	watcher := modules.WatchFatalOutput(output, modules.FatalOutput{Tool: "SCCMhunter find", Fatal: sccmHunterFatal, Explain: modules.KerberosExplanations, Secret: runtime.Secret()})
 	if err := runCommand(ctx, program, append(append([]string(nil), base...), m.commandArgs(runtime, transport)...), runDirectory, home, watcher); err != nil {
 		// A non-zero exit is a discovery failure, which is not the same as a
 		// successful discovery with no results.

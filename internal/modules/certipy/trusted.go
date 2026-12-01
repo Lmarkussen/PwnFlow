@@ -111,7 +111,7 @@ func (m TrustedDiscovery) Run(ctx context.Context, runtime *modules.Runtime, sin
 		fmt.Fprintf(sink, "[i] %s: AD CS discovery from %s (%s)\n", domain.Name, domain.DCHost, domain.DCAddress)
 		command := process.Command(ctx, path, m.trustedArgs(runtime, domain, m.artifactPrefix(runtime, started), status.Served)...)
 		command.Dir = directory
-		watcher := modules.WatchFatalOutput(sink, modules.FatalOutput{Tool: "Certipy", Fatal: certipyFatal, Secret: runtime.Secret()})
+		watcher := modules.WatchFatalOutput(sink, modules.FatalOutput{Tool: "Certipy", Fatal: certipyFatal, Explain: modules.KerberosExplanations, Secret: runtime.Secret()})
 		command.Stdout, command.Stderr = watcher, watcher
 		runErr := process.Wait(ctx, command)
 		if runErr == nil {

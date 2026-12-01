@@ -45,3 +45,41 @@ func TestFatalOutputWatcher(t *testing.T) {
 		t.Fatalf("clean run failed: %v", err)
 	}
 }
+
+func TestFatalOutputExplanations(t *testing.T) {
+	crash := regexp.MustCompile(`Exception while calling proto_flow\(\)`)
+	rules := FatalOutput{
+		Tool:        "NetExec",
+		Success:     []*regexp.Regexp{regexp.MustCompile(`\[\+\]`)},
+		AlwaysFatal: []*regexp.Regexp{crash},
+		Explain:     KerberosExplanations,
+	}
+	// NetExec's rich traceback wraps the error over several lines.
+	skew := WatchFatalOutput(&bytes.Buffer{}, rules)
+	skew.Write([]byte("[+] CORP\\user:pw\n[13:58:48] ERROR    Exception while calling proto_flow() on    connection.py:161\n" +
+		"                    target 192.0.2.10: Kerberos SessionError:\n                    KRB_AP_ERR_SKEW(Clock skew too great)\n"))
+	if err := skew.Err(); err == nil || !strings.Contains(err.Error(), "clock") || !strings.Contains(err.Error(), "KRB_AP_ERR_SKEW") {
+		t.Fatalf("skew: %v", err)
+	}
+
+	refused := WatchFatalOutput(&bytes.Buffer{}, rules)
+	refused.Write([]byte("[+] login\nERROR Exception while calling proto_flow() on target x:\nKerberos SessionError: KDC_ERR_ETYPE_NOSUPP(KDC has no support for encryption type)\n"))
+	if err := refused.Err(); err == nil || !strings.Contains(err.Error(), "refused a Kerberos request with KDC_ERR_ETYPE_NOSUPP") {
+		t.Fatalf("refused: %v", err)
+	}
+
+	// A Kerberos code alone, without a crash, does not fail a run: per-account
+	// refusals are partial.
+	partial := WatchFatalOutput(&bytes.Buffer{}, rules)
+	partial.Write([]byte("[+] login\n[-] Principal: CORP\\svc - KDC_ERR_S_PRINCIPAL_UNKNOWN\n"))
+	if err := partial.Err(); err != nil {
+		t.Fatalf("partial: %v", err)
+	}
+
+	// Skew alone fails even without the crash line.
+	alone := WatchFatalOutput(&bytes.Buffer{}, rules)
+	alone.Write([]byte("[+] login\n[-] Got error: KRB_AP_ERR_SKEW(Clock skew too great)\n"))
+	if err := alone.Err(); err == nil || strings.Contains(err.Error(), "()") {
+		t.Fatalf("alone: %v", err)
+	}
+}

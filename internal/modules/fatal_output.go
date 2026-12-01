@@ -28,8 +28,37 @@ type FatalOutput struct {
 	// AlwaysFatal lines fail the run even when a success line was seen: the
 	// tool logged in, but the work the module exists for could not happen.
 	AlwaysFatal []*regexp.Regexp
+	// Explain names the cause of a failure in words the operator can act on.
+	// The first line an explanation matches is remembered; when the run fails,
+	// the error carries its message. A Fatal explanation fails the run by
+	// itself, even after a success line.
+	Explain []Explanation
 	// Secret is removed from the reported line.
 	Secret string
+}
+
+// Explanation turns a cryptic tool line into the cause of a failure. Message
+// may refer to the pattern's groups as $1, $2, ...
+type Explanation struct {
+	Pattern *regexp.Regexp
+	Message string
+	Fatal   bool
+}
+
+// KerberosExplanations name Kerberos refusals. Hardened domains refuse ticket
+// requests (RC4 disabled, Protected Users, KDC port filtered) and impacket-based
+// tools then crash with only the KDC's error code, wrapped over several lines of
+// a traceback; clock skew stops every Kerberos request outright.
+var KerberosExplanations = []Explanation{
+	{
+		Pattern: regexp.MustCompile(`KRB_AP_ERR_SKEW`),
+		Message: "Kerberos refused the request because this host's clock differs from the domain controller's by more than the domain allows (KRB_AP_ERR_SKEW). Set the clock from the DC (for example `sudo ntpdate <DC>` or `sudo rdate -n <DC>`) and run again",
+		Fatal:   true,
+	},
+	{
+		Pattern: regexp.MustCompile(`\b(KDC_ERR_[A-Z_]+|KRB_AP_ERR_[A-Z_]+|KRB_ERR_[A-Z_]+)\b`),
+		Message: "the KDC refused a Kerberos request with $1",
+	},
 }
 
 // FatalOutputWatcher passes output through unchanged and remembers the first
@@ -42,6 +71,8 @@ type FatalOutputWatcher struct {
 	firstFatal string
 	succeeded  bool
 	always     string
+	explained  string
+	explFatal  bool
 }
 
 // WatchFatalOutput wraps sink with the watcher for rules.
@@ -68,6 +99,15 @@ func (w *FatalOutputWatcher) inspect(line string) {
 	line = strings.TrimSpace(security.StripANSI(strings.TrimRight(line, "\r")))
 	if line == "" {
 		return
+	}
+	if w.explained == "" {
+		for _, explanation := range w.rules.Explain {
+			if match := explanation.Pattern.FindStringSubmatchIndex(line); match != nil {
+				w.explained = string(explanation.Pattern.ExpandString(nil, explanation.Message, line, match))
+				w.explFatal = explanation.Fatal
+				break
+			}
+		}
 	}
 	if w.always == "" {
 		for _, pattern := range w.rules.AlwaysFatal {
@@ -104,17 +144,23 @@ func (w *FatalOutputWatcher) Err() error {
 		w.pending = nil
 	}
 	line := w.always
-	if line == "" {
-		if w.firstFatal == "" || w.succeeded {
-			return nil
-		}
+	if line == "" && !(w.firstFatal == "" || w.succeeded) {
 		line = w.firstFatal
+	}
+	if line == "" && !w.explFatal {
+		return nil
 	}
 	if w.rules.Secret != "" {
 		line = security.RedactString(line, w.rules.Secret)
 	}
 	if len(line) > 240 {
 		line = line[:240] + "..."
+	}
+	if w.explained != "" {
+		if line == "" {
+			return fmt.Errorf("%s: %s", w.rules.Tool, w.explained)
+		}
+		return fmt.Errorf("%s: %s (%s)", w.rules.Tool, w.explained, line)
 	}
 	return fmt.Errorf("%s exited 0 but reported a failure: %s", w.rules.Tool, line)
 }

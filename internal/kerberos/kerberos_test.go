@@ -51,11 +51,14 @@ func writeCCache(t *testing.T, client, realm string, server []string, end time.T
 	return path
 }
 
+// dcClock is the DC time stubDC reports; zero skips the clock check.
+var dcClock time.Time
+
 func stubDC(t *testing.T, host string, resolves bool) {
 	t.Helper()
 	oldLookup, oldResolve := lookupRootDSE, resolve
 	t.Cleanup(func() { lookupRootDSE, resolve = oldLookup, oldResolve })
-	lookupRootDSE = func(context.Context, string) (string, error) { return host, nil }
+	lookupRootDSE = func(context.Context, string) (string, time.Time, error) { return host, dcClock, nil }
 	resolve = func(context.Context, string) ([]string, error) {
 		if resolves {
 			return []string{"198.51.100.10"}, nil
@@ -134,5 +137,28 @@ func TestCCachePath(t *testing.T) {
 	t.Setenv("KRB5CCNAME", "")
 	if _, err := CCachePath(""); err == nil {
 		t.Fatal("no cache accepted")
+	}
+}
+
+func TestPrepareStopsOnClockSkew(t *testing.T) {
+	t.Setenv("KRB5_CONFIG", "")
+	stubDC(t, "dc01.corp.example", true)
+	dcClock = time.Now().Add(-2 * time.Hour)
+	t.Cleanup(func() { dcClock = time.Time{} })
+	cache := writeCCache(t, "audituser", "CORP.EXAMPLE", []string{"krbtgt", "CORP.EXAMPLE"}, time.Now().Add(8*time.Hour))
+	_, err := Prepare(context.Background(), cache, "audituser", "corp.example", "198.51.100.10", t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "clock differs") || !strings.Contains(err.Error(), "ntpdate 198.51.100.10") {
+		t.Fatalf("err = %v", err)
+	}
+	dcClock = time.Now().Add(-3 * time.Minute)
+	if _, err := Prepare(context.Background(), cache, "audituser", "corp.example", "198.51.100.10", t.TempDir()); err != nil {
+		t.Fatalf("a skew inside the limit was refused: %v", err)
+	}
+}
+
+func TestParseGeneralizedTime(t *testing.T) {
+	got, err := parseGeneralizedTime("20261201185810.0Z")
+	if err != nil || !got.Equal(time.Date(2026, 12, 1, 18, 58, 10, 0, time.UTC)) {
+		t.Fatalf("got %v, %v", got, err)
 	}
 }

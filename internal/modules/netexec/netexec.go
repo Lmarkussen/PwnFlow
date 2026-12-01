@@ -714,7 +714,7 @@ func (m Module) Run(ctx context.Context, runtime *modules.Runtime, sink modules.
 			fmt.Fprintln(sink, status.Note("NetExec", "LDAP on port 389 with NTLM authentication"))
 		}
 	}
-	watcher := modules.WatchFatalOutput(sink, fatalOutput(runtime))
+	watcher := modules.WatchFatalOutput(sink, fatalOutput(runtime, m.Protocol()))
 	cmd := process.Command(ctx, executable, m.commandArgs(runtime, ldaps)...)
 	cmd.Stdout, cmd.Stderr = watcher, watcher
 	started := time.Now()
@@ -738,12 +738,22 @@ var netexecFatal = []*regexp.Regexp{
 // made.
 var netexecAlwaysFatal = []*regexp.Regexp{regexp.MustCompile(`Error retrieving TGT for`)}
 
+// netexecCrash is NetExec's report of an uncaught exception in the protocol
+// flow: the module stopped part-way and NetExec still exits 0. A Kerberos
+// refusal (clock skew, RC4 disabled, an unreachable KDC) ends roasting this way.
+var netexecCrash = regexp.MustCompile(`Exception while calling proto_flow\(\)`)
+
 // netexecSuccess is a successful login on any target. A multi-host run where one
 // host fails but another authenticates is partial, not failed.
 var netexecSuccess = []*regexp.Regexp{regexp.MustCompile(`\[\+\]`)}
 
-func fatalOutput(runtime *modules.Runtime) modules.FatalOutput {
-	rules := modules.FatalOutput{Tool: "NetExec", Fatal: netexecFatal, Success: netexecSuccess, AlwaysFatal: netexecAlwaysFatal}
+func fatalOutput(runtime *modules.Runtime, protocol modules.Protocol) modules.FatalOutput {
+	rules := modules.FatalOutput{Tool: "NetExec", Fatal: append([]*regexp.Regexp{netexecCrash}, netexecFatal...), Success: netexecSuccess, AlwaysFatal: netexecAlwaysFatal, Explain: modules.KerberosExplanations}
+	if protocol == modules.ProtocolLDAP {
+		// One DC, one run: a crash after the login means the module's work did
+		// not happen. On a multi-host run it stays partial.
+		rules.AlwaysFatal = append([]*regexp.Regexp{netexecCrash}, netexecAlwaysFatal...)
+	}
 	if runtime != nil {
 		rules.Secret = runtime.Secret()
 	}
