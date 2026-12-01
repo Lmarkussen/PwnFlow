@@ -363,7 +363,7 @@ func (m Module) Run(ctx context.Context, runtime *modules.Runtime, sink modules.
 	}
 	command := process.Command(ctx, path, m.commandArgs(runtime, m.artifactPrefix(runtime, started), ldaps)...)
 	command.Dir = runDirectory
-	rules := modules.FatalOutput{Tool: "Certipy", Fatal: certipyFatal}
+	rules := modules.FatalOutput{Tool: "Certipy", Fatal: certipyFatal, Explain: modules.KerberosExplanations}
 	if runtime != nil {
 		rules.Secret = runtime.Secret()
 	}

@@ -92,9 +92,12 @@ func Prepare(ctx context.Context, ccachePath, username, domain, dcAddress, state
 	if !expires.After(now()) {
 		return Session{}, fmt.Errorf("the TGT in the ticket cache expired at %s", expires.Local().Format(time.DateTime))
 	}
-	host, err := lookupRootDSE(ctx, dcAddress)
+	host, dcTime, err := lookupRootDSE(ctx, dcAddress)
 	if err != nil {
 		return Session{}, fmt.Errorf("read the domain controller's host name from its root DSE: %w", err)
+	}
+	if err := checkClock(dcTime, now(), dcAddress); err != nil {
+		return Session{}, err
 	}
 	addresses, err := resolve(ctx, host)
 	if err != nil || len(addresses) == 0 {
@@ -143,23 +146,55 @@ func Krb5Conf(realm, domain, kdc string) string {
 `, realm, domain, kdc)
 }
 
-// readDNSHostName reads dnsHostName from the DC's root DSE, which answers
-// without authentication.
-func readDNSHostName(ctx context.Context, address string) (string, error) {
+// maxClockSkew is the Kerberos default the domain enforces (five minutes).
+// A little margin keeps a borderline clock from passing here and failing in
+// every tool.
+const maxClockSkew = 4 * time.Minute
+
+// checkClock stops a Kerberos login whose clock is off: every ticket request
+// would fail with KRB_AP_ERR_SKEW. A zero dcTime (no currentTime) is not
+// checked.
+func checkClock(dcTime, local time.Time, dcAddress string) error {
+	if dcTime.IsZero() {
+		return nil
+	}
+	skew := local.Sub(dcTime)
+	if skew < 0 {
+		skew = -skew
+	}
+	if skew <= maxClockSkew {
+		return nil
+	}
+	return fmt.Errorf("this host's clock differs from the domain controller's by %s; Kerberos allows five minutes. Set the clock from the DC, for example:\n    sudo ntpdate %s    (or: sudo rdate -n %s)", skew.Round(time.Second), dcAddress, dcAddress)
+}
+
+// readDNSHostName reads dnsHostName and currentTime from the DC's root DSE,
+// which answers without authentication.
+func readDNSHostName(ctx context.Context, address string) (string, time.Time, error) {
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
 	conn, err := ldap.DialURL("ldap://"+net.JoinHostPort(address, "389"), ldap.DialWithDialer(dialer))
 	if err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
 	defer conn.Close()
 	conn.SetTimeout(10 * time.Second)
-	result, err := conn.Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 10, false, "(objectClass=*)", []string{"dnsHostName"}, nil))
+	result, err := conn.Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 10, false, "(objectClass=*)", []string{"dnsHostName", "currentTime"}, nil))
 	if err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
 	if len(result.Entries) == 0 || result.Entries[0].GetAttributeValue("dnsHostName") == "" {
-		return "", fmt.Errorf("the root DSE has no dnsHostName")
+		return "", time.Time{}, fmt.Errorf("the root DSE has no dnsHostName")
 	}
 	_ = ctx
-	return strings.ToLower(result.Entries[0].GetAttributeValue("dnsHostName")), nil
+	dcTime, _ := parseGeneralizedTime(result.Entries[0].GetAttributeValue("currentTime"))
+	return strings.ToLower(result.Entries[0].GetAttributeValue("dnsHostName")), dcTime, nil
+}
+
+// parseGeneralizedTime reads AD's currentTime, for example "20261201185810.0Z".
+func parseGeneralizedTime(value string) (time.Time, error) {
+	value = strings.TrimSpace(value)
+	if index := strings.IndexByte(value, '.'); index >= 0 {
+		value = value[:index] + "Z"
+	}
+	return time.Parse("20060102150405Z", value)
 }
