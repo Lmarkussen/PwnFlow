@@ -44,6 +44,8 @@ var findingSubcategoryOrder = map[string][]struct{ Key, Name, Description string
 	"credentials": {
 		{"sccm", "SCCM", "Recovered SCCM task-sequence credential material"},
 		{"gpp", "GPP", "Recovered Group Policy Preferences credentials"},
+		{"validated", "Validated Credentials", "Recovered credentials the KDC accepted, and every validation attempt"},
+		{"recovered", "Recovered Credentials", "Imported credentials matched to directory accounts, and secrets several accounts share"},
 	},
 	"kerberos": {
 		{"kerberoastable", "Kerberoastable Users", "Accounts with directly evidenced service principals"},
@@ -97,7 +99,7 @@ var findingSubcategoryOrder = map[string][]struct{ Key, Name, Description string
 var findingCategoryOrder = []struct {
 	Key, Name, Description string
 }{
-	{"credentials", "Credentials", "Recovered credentials and SCCM security conditions"},
+	{"credentials", "Credentials", "Recovered and validated credentials and SCCM security conditions"},
 	{"kerberos", "Kerberos", "Kerberoasting, AS-REP and Kerberos material"},
 	{"active_directory", "Active Directory", "Group Policy and SPN configuration conditions"},
 	{"acl", "Active Directory ACLs", "Direct control relationships and object permissions"},
@@ -115,6 +117,8 @@ func findingCategoryKey(finding storage.Finding) string {
 	title := strings.ToLower(finding.Title)
 	source := strings.ToLower(finding.SourceTool)
 	switch {
+	case strings.HasPrefix(typ, "credential_"):
+		return "credentials"
 	case typ == "bloodyad_writable_permissions":
 		return "acl"
 	case typ == "netexec_cve_check":
@@ -287,8 +291,13 @@ func buildFindingSubcategories(category string, rows []storage.Finding) []findin
 }
 
 func findingBelongsToSubcategory(category, subcategory string, finding storage.Finding) bool {
+	if category == "credentials" && (subcategory == "validated" || subcategory == "recovered") {
+		typ := strings.ToLower(finding.FindingType)
+		validated := strings.HasPrefix(typ, "credential_valid")
+		return strings.HasPrefix(typ, "credential_") && validated == (subcategory == "validated")
+	}
 	if category == "credentials" && subcategory == "sccm" {
-		return findingCategoryKey(finding) == "credentials" && !strings.EqualFold(finding.FindingType, "netexec_gpp_password_exposure")
+		return findingCategoryKey(finding) == "credentials" && !strings.EqualFold(finding.FindingType, "netexec_gpp_password_exposure") && !strings.HasPrefix(strings.ToLower(finding.FindingType), "credential_")
 	}
 	if category == "credentials" && subcategory == "gpp" {
 		return strings.EqualFold(finding.FindingType, "netexec_gpp_password_exposure")
@@ -3414,6 +3423,10 @@ func formatMembershipContextEvidence(context map[string]any) string {
 func specificFindingCondition(finding storage.Finding, metadata map[string]any) string {
 	typ := strings.ToLower(finding.FindingType)
 	switch {
+	case strings.HasPrefix(typ, "credential_"):
+		// Credential correlation and validation write complete, specific
+		// descriptions; the generic credential wording does not fit them.
+		return finding.Description
 	case typ == "ghostspn_orphaned_spn":
 		spn := fallbackText(metadataString(metadata, "spn"), fallbackText(finding.AffectedObject, "SPN unavailable in source evidence"))
 		reason := metadataString(metadata, "reason")
@@ -4388,6 +4401,16 @@ func specificFindingImpact(finding storage.Finding) string {
 	typ := strings.ToLower(finding.FindingType)
 	metadata := findingMetadata(finding)
 	switch {
+	case typ == "credential_validated":
+		return "The credential is current: anyone holding it can log in as the account until its password is changed, with every right the account has."
+	case typ == "credential_valid_password_expired":
+		return "The old password still proves the account's identity, so whoever holds it can set a new password and take over the account."
+	case typ == "credential_exposed_account":
+		return "Anyone who can read the source can log in as the account if the credential is still current. Whether it is current was not tested unless Credential Validation reports it."
+	case typ == "credential_secret_reuse":
+		return "One recovered secret opens every account in the group; for local accounts, the same NT hash allows pass-the-hash to each host that shares it."
+	case typ == "credential_unmatched_identities", typ == "credential_validation_summary":
+		return "Informational: lists what was imported or tested so nothing is overlooked; it does not by itself establish a weakness."
 	case typ == "ad_privileged_acl_evidence_inventory":
 		return "RustHound observed ACL entries referencing groups with collected member relationships. These observations identify principals and objects that warrant permission review, but do not establish effective authorization or exploitability."
 	case typ == "ad_replication_rights_evidence_overview":

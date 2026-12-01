@@ -87,6 +87,12 @@ var (
 	thrMSSQL           = techniqueLink{"The Hacker Recipes — MSSQL", "https://www.thehacker.recipes/infra/protocols/mssql"}
 	toolMSSqlPwner     = techniqueLink{"MSSqlPwner", "https://github.com/ScorpionesLabs/MSSqlPwner"}
 	toolPowerUpSQL     = techniqueLink{"PowerUpSQL", "https://github.com/NetSPI/PowerUpSQL"}
+	thrPTH             = techniqueLink{"The Hacker Recipes — Pass the hash", "https://www.thehacker.recipes/ad/movement/ntlm/pth"}
+	toolNetExec        = techniqueLink{"NetExec (nxc)", "https://github.com/Pennyw0rth/NetExec"}
+	mitreDomainAccts   = techniqueLink{"MITRE ATT&CK T1078.002 — Valid Accounts: Domain Accounts", "https://attack.mitre.org/techniques/T1078/002/"}
+	mitreLocalAccts    = techniqueLink{"MITRE ATT&CK T1078.003 — Valid Accounts: Local Accounts", "https://attack.mitre.org/techniques/T1078/003/"}
+	mitrePTH           = techniqueLink{"MITRE ATT&CK T1550.002 — Pass the Hash", "https://attack.mitre.org/techniques/T1550/002/"}
+	mitreCredsInFiles  = techniqueLink{"MITRE ATT&CK T1552.001 — Credentials In Files", "https://attack.mitre.org/techniques/T1552/001/"}
 	mitreValidAccounts = techniqueLink{"MITRE ATT&CK T1078 — Valid Accounts", "https://attack.mitre.org/techniques/T1078/"}
 	mitreRemoteSvc     = techniqueLink{"MITRE ATT&CK T1210 — Exploitation of Remote Services", "https://attack.mitre.org/techniques/T1210/"}
 	thrSecurityGroups  = techniqueLink{"The Hacker Recipes — Security groups (DnsAdmins)", "https://www.thehacker.recipes/ad/movement/builtins/security-groups"}
@@ -106,6 +112,11 @@ var (
 // additionalTechniqueLinks covers Finding types the original technique
 // references did not. findingTechniqueReference consults it last.
 var additionalTechniqueLinks = map[string][]techniqueLink{
+	// Recovered and validated credentials.
+	"credential_exposed_account":        {mitreCredsInFiles, mitreDomainAccts, thrPTH, toolNetExec},
+	"credential_validated":              {mitreDomainAccts, thrPTH, mitrePTH, toolNetExec, toolImpacket},
+	"credential_valid_password_expired": {mitreDomainAccts, toolImpacket},
+	"credential_secret_reuse":           {thrPTH, mitrePTH, mitreLocalAccts, toolNetExec},
 	// Anonymous access and enumeration.
 	"ad_domain_policy_pso_weak":                     {thrSpraying, toolKerbrute, mitreSpraying},
 	"ad_gpo_control_by_non_admin":                   {thrGPO, toolPyGPOAbuse, toolGPOBackdoor, toolSharpGPOAbuse, mitreGPOModify},

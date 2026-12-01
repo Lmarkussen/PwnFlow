@@ -207,19 +207,35 @@ func attackChainPaths(rows []storage.Finding) []CriticalPath {
 			"PwnFlow's credentials are local administrator on a host where a privileged account was signed in; its credentials can usually be taken from memory there."))
 	}
 
-	for _, typ := range []string{"netexec_gpp_password_exposure", "ad_account_password_attribute_readable", "sccm_task_sequence_credentials_exposed"} {
+	validated, emitted := map[string]bool{}, map[string]bool{}
+	for _, row := range byType["credential_validated"] {
+		validated[normalizeAccountName(row.AffectedObject)] = true
+	}
+	for _, typ := range []string{"credential_validated", "netexec_gpp_password_exposure", "ad_account_password_attribute_readable", "sccm_task_sequence_credentials_exposed", "credential_exposed_account"} {
 		for _, exposure := range byType[typ] {
 			account := exposedAccount(exposure)
-			source, ok := privileged[normalizeAccountName(account)]
+			key := normalizeAccountName(account)
+			source, ok := privileged[key]
 			if account == "" || !ok {
 				continue
 			}
+			// A validated credential already proves the step the exposure
+			// Finding leaves open; one path per account is enough.
+			if (typ == "credential_exposed_account" && validated[key]) || emitted[key] {
+				continue
+			}
+			emitted[key] = true
+			unverified := []string{"the recovered value is the account's current password"}
+			action := "Recover the credential of " + account
+			if typ == "credential_validated" {
+				unverified, action = nil, "Log in as "+account+" with the recovered credential the KDC accepted"
+			}
 			paths = append(paths, attackChain("credential-privileged", "Exposed credential of a privileged account", account,
 				[]attackChainStep{
-					{"Recover the credential of " + account, exposure},
+					{action, exposure},
 					{account + " is privileged", source},
 				},
-				[]string{"the recovered value is the account's current password"},
+				unverified,
 				"A credential PwnFlow recovered or could read belongs to a privileged account."))
 		}
 	}

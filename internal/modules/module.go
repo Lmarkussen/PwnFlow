@@ -110,7 +110,7 @@ func CategoriesForFamily(family ToolFamily) []Category {
 	case ToolFamilyNetwork:
 		return []Category{CategoryHostDiscovery, CategoryServiceEnumeration, CategoryPermissionsAuditing, CategorySecurityAuditing}
 	case ToolFamilyPwnTools:
-		return []Category{CategoryEnumeration, CategoryPermissionsAuditing}
+		return []Category{CategoryEnumeration, CategoryPermissionsAuditing, CategoryCredentialAuditing}
 	default:
 		return nil
 	}

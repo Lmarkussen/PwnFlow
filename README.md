@@ -19,6 +19,7 @@ Original assessment artifacts remain available for review, while Findings provid
 - Offline Active Directory hygiene from the RustHound-CE collection: account flags, stale accounts, LAPS coverage and readers, gMSA readers, sIDHistory, Kerberos encryption types, trusts, and Pre-Windows 2000 membership.
 - Read-only directory checks no collector covers: dSHeuristics, unauthenticated LDAP and SMB access, and DNS zone permissions.
 - Confirmed Critical and Potential Critical — Not Verified projections over original Findings.
+- Recovered-credential correlation (Snablr exports, secretsdump/NetExec dumps, hashcat potfiles matched to directory accounts) and opt-in, lockout-aware Kerberos validation - never part of Default Enumeration.
 - Offline Findings review through `--findings`, without network access or execution.
 - Assessment report through `--report` (Markdown, or self-contained HTML with `--format html`), with Critical paths, attack paths, run changes and every Finding, without reproducing recovered secrets.
 

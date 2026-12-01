@@ -113,5 +113,9 @@ func RegisteredModules() []modules.Module {
 	registry.Register(pwntools.ADWritableObjects{})
 	registry.Register(pwntools.FTPAnonymousAccess{})
 	registry.Register(pwntools.ServiceExposure{})
+	// Credential correlation and validation run only when the operator starts
+	// them; neither is part of Default Enumeration.
+	registry.Register(pwntools.CredentialCorrelation{})
+	registry.Register(pwntools.CredentialValidation{})
 	return registry.All()
 }

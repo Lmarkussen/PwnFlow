@@ -390,3 +390,11 @@ func (m TrustedDomains) Run(ctx context.Context, runtime *modules.Runtime, sink 
 	fmt.Fprintf(sink, "[+] Collected %s\n", strings.Join(collected, ", "))
 	return nil
 }
+
+// LatestCollection is the newest RustHound-CE collection of the assessed
+// domain: the current batch's when it has one, else the newest on disk. It
+// returns a SkipError when none exists.
+func LatestCollection(runtime *modules.Runtime) (string, error) {
+	dir, _, err := sourceCollection(runtime)
+	return dir, err
+}
