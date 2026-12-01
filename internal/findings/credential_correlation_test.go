@@ -62,6 +62,9 @@ func TestCredentialCorrelationMatchesAccountsAndJudgesPrivilegeAndFreshness(t *t
 		credentials.Record{Kind: credentials.KindPassword, User: "sa", Secret: "Secret#S", Sources: []credentials.Source{{Tool: "Snablr", Location: `\\db01\c$\app.config`}}},
 		credentials.Record{Kind: credentials.KindNTHash, User: "Administrator", Host: "WS01", Scope: credentials.ScopeLocal, Secret: credentials.NTHash("Secret#L"), Sources: []credentials.Source{{Tool: "NetExec dump", Location: "ws01"}}},
 		credentials.Record{Kind: credentials.KindNTHash, User: "Administrator", Host: "WS02", Scope: credentials.ScopeLocal, Secret: credentials.NTHash("Secret#L"), Sources: []credentials.Source{{Tool: "NetExec dump", Location: "ws02"}}},
+		credentials.Record{Kind: credentials.KindNTHash, User: "Administrator", Scope: credentials.ScopeLocal, Secret: credentials.NTHash("Secret#L"), Sources: []credentials.Source{{Tool: "secretsdump", Location: "console.txt"}}},
+		credentials.Record{Kind: credentials.KindNTHash, User: "svc_local", Scope: credentials.ScopeLocal, Secret: credentials.NTHash("Secret#One"), Sources: []credentials.Source{{Tool: "secretsdump", Location: "console.txt"}}},
+		credentials.Record{Kind: credentials.KindNTHash, User: "svc_local", Host: "WS03", Scope: credentials.ScopeLocal, Secret: credentials.NTHash("Secret#One"), Sources: []credentials.Source{{Tool: "secretsdump", Location: "ws03.sam"}}},
 		credentials.Record{Kind: credentials.KindPassword, User: "app_reader", Secret: "Secret#App", Sources: []credentials.Source{{Tool: "Snablr", Location: `\\db01\c$\a.config`}}},
 		credentials.Record{Kind: credentials.KindPassword, User: "app_writer", Secret: "Secret#App", Sources: []credentials.Source{{Tool: "Snablr", Location: `\\db01\c$\b.config`}}},
 	)
@@ -100,7 +103,7 @@ func TestCredentialCorrelationMatchesAccountsAndJudgesPrivilegeAndFreshness(t *t
 				t.Fatalf("password/NT hash reuse = %+v", finding)
 			}
 		case strings.Contains(accounts, `ws01\administrator`):
-			if !strings.Contains(accounts, `ws02\administrator`) || finding.Severity != "medium" {
+			if !strings.Contains(accounts, `ws02\administrator`) || strings.Contains(accounts, `.\administrator`) || finding.Severity != "medium" {
 				t.Fatalf("local admin hash reuse = %+v", finding)
 			}
 		case strings.Contains(accounts, "app_reader"):
@@ -113,7 +116,7 @@ func TestCredentialCorrelationMatchesAccountsAndJudgesPrivilegeAndFreshness(t *t
 	}
 
 	unmatched := findingsOfType(inputs, "credential_unmatched_identities")
-	if len(unmatched) != 1 || !strings.Contains(unmatched[0].Title, "5 recovered") {
+	if len(unmatched) != 1 || !strings.Contains(unmatched[0].Title, "8 recovered") {
 		t.Fatalf("unmatched = %+v", unmatched)
 	}
 }

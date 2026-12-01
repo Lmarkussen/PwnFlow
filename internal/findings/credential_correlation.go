@@ -242,6 +242,21 @@ func AnalyzeCredentialCorrelation(ctx context.Context, artifactPath string, asse
 		result = append(result, exposedAccountFinding(byAccount[id].account, byAccount[id].records, artifactPath, assessmentID, executionID, now))
 	}
 
+	// A local account from output that names no host (".\\user") is the
+	// same account as one named with its host in another dump of it.
+	for _, accounts := range groupAccounts {
+		for account := range accounts {
+			if !strings.HasPrefix(account, `.\`) {
+				continue
+			}
+			for other := range accounts {
+				if other != account && strings.HasSuffix(other, `\`+account[2:]) {
+					delete(accounts, account)
+					break
+				}
+			}
+		}
+	}
 	groups := make([]string, 0, len(groupAccounts))
 	for group, accounts := range groupAccounts {
 		if len(accounts) > 1 {
