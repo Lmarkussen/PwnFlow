@@ -32,18 +32,20 @@ var netExecLoginRefused = regexp.MustCompile(`^\s*\S+\s+\S+\s+\d+\s+\S+\s+\[-\]\
 // staticModuleCategories covers modules that have not produced a Finding yet
 // in this assessment, so their gap still names what may be missing.
 var staticModuleCategories = map[string][]string{
-	"rusthound-ce":                  {"active_directory", "acl", "kerberos", "delegation"},
-	"certipy":                       {"adcs"},
-	"bloodyad":                      {"acl"},
-	"ad writable object assessment": {"acl"},
-	"pwnflow / rusthound analysis":  {"acl"},
-	"ad directory settings":         {"active_directory"},
-	"sccmhunter":                    {"credentials"},
-	"pxethief":                      {"credentials"},
-	"relayking":                     {"network"},
-	"networkhound":                  {"network"},
-	"gpoparser":                     {"active_directory", "network"},
-	"ghostspn":                      {"active_directory"},
+	"rusthound-ce":                   {"active_directory", "acl", "kerberos", "delegation"},
+	"certipy":                        {"adcs"},
+	"bloodyad":                       {"acl"},
+	"ad writable object assessment":  {"acl"},
+	"pwnflow / rusthound analysis":   {"acl"},
+	"ad directory settings":          {"active_directory"},
+	"sccmhunter":                     {"credentials"},
+	"pxethief":                       {"credentials"},
+	"pwnflow credential correlation": {"credentials"},
+	"pwnflow credential validation":  {"credentials"},
+	"relayking":                      {"network"},
+	"networkhound":                   {"network"},
+	"gpoparser":                      {"active_directory", "network"},
+	"ghostspn":                       {"active_directory"},
 }
 
 // loadCollectionGaps assesses the latest execution of every module that has

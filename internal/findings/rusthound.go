@@ -117,51 +117,7 @@ func AnalyzeRustHound(ctx context.Context, inputPath string, assessmentID, execu
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	var exports []rustHoundFile
-	info, err := os.Stat(inputPath)
-	if err != nil {
-		return nil, AnalysisReport{}, err
-	}
-	switch {
-	case info.IsDir():
-		var total int64
-		err = filepath.WalkDir(inputPath, func(filePath string, entry os.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if entry.IsDir() || strings.ToLower(filepath.Ext(filePath)) != ".json" {
-				return nil
-			}
-			fileInfo, err := entry.Info()
-			if err != nil {
-				return err
-			}
-			if fileInfo.Size() > MaxJSONBytes || total+fileInfo.Size() > MaxCollection {
-				return fmt.Errorf("RustHound collection exceeds parser size limit at %s", filePath)
-			}
-			data, err := os.ReadFile(filePath)
-			if err != nil {
-				return err
-			}
-			total += int64(len(data))
-			exports = append(exports, rustHoundFile{path: filePath, data: data, modTime: fileInfo.ModTime()})
-			return nil
-		})
-	case strings.EqualFold(filepath.Ext(inputPath), ".zip"):
-		exports, err = readZIP(inputPath, ctx)
-	default:
-		if info.Size() > MaxJSONBytes {
-			return nil, AnalysisReport{}, fmt.Errorf("RustHound JSON exceeds parser size limit")
-		}
-		data, readErr := os.ReadFile(inputPath)
-		err = readErr
-		if err == nil {
-			exports = append(exports, rustHoundFile{path: inputPath, data: data, modTime: info.ModTime()})
-		}
-	}
+	exports, err := readRustHoundExports(ctx, inputPath)
 	if err != nil {
 		return nil, AnalysisReport{}, err
 	}
@@ -312,6 +268,61 @@ func AnalyzeRustHound(ctx context.Context, inputPath string, assessmentID, execu
 	}
 	report.Findings = len(findings)
 	return findings, report, nil
+}
+
+// readRustHoundExports reads the JSON exports of a JSON file, a RustHound
+// JSON directory or a ZIP collection, within the parser's size limits.
+func readRustHoundExports(ctx context.Context, inputPath string) ([]rustHoundFile, error) {
+	var exports []rustHoundFile
+	info, err := os.Stat(inputPath)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case info.IsDir():
+		var total int64
+		err = filepath.WalkDir(inputPath, func(filePath string, entry os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if entry.IsDir() || strings.ToLower(filepath.Ext(filePath)) != ".json" {
+				return nil
+			}
+			fileInfo, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if fileInfo.Size() > MaxJSONBytes || total+fileInfo.Size() > MaxCollection {
+				return fmt.Errorf("RustHound collection exceeds parser size limit at %s", filePath)
+			}
+			data, err := os.ReadFile(filePath)
+			if err != nil {
+				return err
+			}
+			total += int64(len(data))
+			exports = append(exports, rustHoundFile{path: filePath, data: data, modTime: fileInfo.ModTime()})
+			return nil
+		})
+	case strings.EqualFold(filepath.Ext(inputPath), ".zip"):
+		exports, err = readZIP(inputPath, ctx)
+	default:
+		if info.Size() > MaxJSONBytes {
+			return nil, fmt.Errorf("RustHound JSON exceeds parser size limit")
+		}
+		data, readErr := os.ReadFile(inputPath)
+		err = readErr
+		if err == nil {
+			exports = append(exports, rustHoundFile{path: inputPath, data: data, modTime: info.ModTime()})
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	return exports, nil
 }
 
 // IngestRustHound is the explicit lifecycle entry point. Callers decide when a

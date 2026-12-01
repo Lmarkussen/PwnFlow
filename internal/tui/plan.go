@@ -212,16 +212,17 @@ func (m *model) legacyFixturePlan(result plan) plan {
 // and a module that asks for an approval itself because a single run of it can
 // reach further than the assessment's own discovery.
 func (m *model) approvalReason(module modules.Module, index int) string {
+	// A module's own reason is the more specific one, so it is asked first.
+	if requester, ok := module.(modules.ApprovalRequester); ok {
+		if required, reason := requester.PlanApproval(m.moduleRuntime()); required {
+			return reason
+		}
+	}
 	switch module.Category() {
 	case modules.CategoryCredentialAuditing:
 		return "exports authentication material for offline auditing"
 	case modules.CategoryCredentialExposure:
 		return "reads credential material from the target"
-	}
-	if requester, ok := module.(modules.ApprovalRequester); ok {
-		if required, reason := requester.PlanApproval(m.moduleRuntime()); required {
-			return reason
-		}
 	}
 	// Local sudo is handled by the bounded elevation preflight. Keep modules
 	// using that path in the requested plan instead of treating local privilege

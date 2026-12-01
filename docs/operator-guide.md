@@ -318,6 +318,31 @@ The detection profile is the one upstream recommends: signing and channel-bindin
 
 Each run writes both reports and the relay target list into its own directory (`results/<domain>/Enumeration/RelayKing/artifacts/<module>-<timestamp>/`), owner-only after the tool writes them.
 
+### Recovered credentials: correlation and validation
+
+Two PwnTools modules under `Credential Auditing` take over where other tools leave off: credentials recovered elsewhere - Snablr's share findings, secretsdump or NetExec dumps, cracked hashcat results - are matched to the directory and, only when you ask, tested. Neither is part of Default Enumeration (`Ctrl+A`); both run only when you start them.
+
+**Credential Correlation** (offline, contacts no host) asks for `SOURCES`, a comma-separated list of files, or `-` to reuse what was imported before. It recognises each file by its content:
+
+| Input | How to produce it |
+|---|---|
+| Snablr credential export | `snablr find --db scan.db --credentials creds.json` (0600, values included) |
+| secretsdump / NetExec dump output | the console output or `-outputfile` files (`.ntds`, `.sam`, `.secrets`); SAM accounts stay local to their host and are never matched to domain accounts |
+| hashcat potfile | cracked Kerberoast/AS-REP and NetNTLM hashes become passwords for their account; cracked NT hashes become passwords for every stored account with that hash |
+| manual list | first line `# pwnflow-credentials`, then `IDENTITY<TAB>KIND<TAB>SECRET` with KIND `password`, `nt-hash`, `aes256` or `aes128` |
+
+Secrets are written to one place only: `results/<domain>/Credentials/store.json` (0600, directory 0700). Artifacts, Findings and reports name a credential by account, kind and source, never by value. The module matches the credentials to the newest RustHound-CE collection and reports, per directory account, who the credential belongs to, whether the account is enabled or privileged, and whether the password changed after the source was written (then the credential is probably stale). It also reports secrets shared by several accounts - including one local administrator NT hash on several hosts - and lists identities that match no directory account.
+
+**Credential Validation** sends recovered secrets to the domain, so it is built to be safe for accounts:
+
+- One Kerberos pre-authentication (AS-REQ) per credential, to the PDC emulator, only for the account the credential was found with. A secret is never tried for other accounts, and an account is not tried again once a secret worked. A password and its NT hash count as one secret.
+- Before every attempt the account's `badPwdCount` is read from the PDC emulator, the only DC whose count is authoritative. The account is skipped unless `MARGIN` (default 2) attempts would remain below the lockout threshold afterwards. The threshold is the lowest of the domain policy and every readable fine-grained policy; when none can be read, one is assumed to lock out after `ASSUMED_PSO_THRESHOLD` (default 3; `none` disables the assumption).
+- Disabled and locked-out accounts are skipped, and so are credentials whose account changed its password after every source was written (`INCLUDE_STALE=yes` tries them anyway).
+- `ACCOUNTS` limits the run to named accounts, `DELAY` (default `2s-6s`) paces the attempts, and `PDC` names the PDC emulator's address when it does not resolve.
+- Before anything is sent it asks for `CONFIRM`, showing how many attempts for how many accounts; only `yes` starts it.
+
+Failed attempts count toward lockout and are logged by the DC (events 4768/4771). An NT hash is tested with RC4; a domain that refuses RC4 reports it as not testable rather than as wrong. Valid credentials become `credential_validated` Findings and join the attack paths: a validated credential of a privileged account is a path with no open prerequisite.
+
 When a module needs a value that has no sensible default - the object whose DACL to read, the text to search computers for - pressing `Enter` (or `I`, to configure it without running it) opens an input prompt that explains the field and validates the answer. A value entered this way is used for the rest of the assessment and by any batch that includes the module, including a global run, which collects every value it needs before it starts rather than interrupting itself halfway. `Esc` during a prompt skips that one module and the rest of the plan still runs; `Ctrl+C` abandons the plan. Values live in the running session only, so they cannot reach another assessment, and automation can keep supplying them up front with `--module-options`.
 
 PwnFlow is an enumeration and assessment framework, so the NetExec registry holds reads: directory, host, share, service, and configuration enumeration; the credential checks for each protocol; and the credential material a plain read exposes, which lives in `Credential Exposure` rather than `Enumeration`. AS-REP roasting and Kerberoasting are registered under LDAP in `Credential Auditing`: they use the directory protocol and your credentials, change nothing on the target, and write the crackable material into the assessment tree for you to audit offline - PwnFlow never cracks it, and it never runs them for you. Exploitation, vulnerability checks, coercion, relay execution, payload delivery, remote command execution, credential dumping that needs code execution, screen capture, and anything that configures a listener are not registered at all, so an enumeration scope cannot reach them even by accident.
