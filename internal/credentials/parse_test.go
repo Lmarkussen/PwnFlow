@@ -195,3 +195,63 @@ func keys(records map[string]Record) []string {
 	}
 	return out
 }
+
+// The shapes below follow real secretsdump -outputfile and NetExec --lsa
+// output: no "[*] _SC_" lines in the .secrets file, the machine NT hash
+// ending in ":::", DES keys, DPAPI and NL$KM values, and a bare autologon
+// user.
+func TestParseRealLSAOutputShapes(t *testing.T) {
+	h := func(c string, n int) string { return strings.Repeat(c, n) }
+	secrets := writeFile(t, "srv01.secrets", strings.Join([]string{
+		`CORP\SRV01$:aes256-cts-hmac-sha1-96:` + h("a", 64),
+		`CORP\SRV01$:aes128-cts-hmac-sha1-96:` + h("b", 32),
+		`CORP\SRV01$:des-cbc-md5:` + h("c", 16),
+		`CORP\SRV01$:plain_password_hex:` + h("d", 240),
+		`CORP\SRV01$:aad3b435b51404eeaad3b435b51404ee:` + h("e", 32) + `:::`,
+		`CORP\svc_app:Service#Pass1`,
+		`autologon:Auto#Pass1`,
+		`dpapi_machinekey:0x` + h("f", 40),
+		`dpapi_userkey:0x` + h("f", 40),
+		`NL$KM:` + h("1", 128),
+	}, "\n")+"\n")
+	result := ParseFile(secrets, time.Now())
+	records := recordsByIdentity(result.Records)
+	if result.Read != 5 {
+		t.Fatalf("read %d: %v", result.Read, keys(records))
+	}
+	if records[`CORP\SRV01$|nt-hash`].Secret != h("e", 32) {
+		t.Fatalf("machine NT hash missing: %v", keys(records))
+	}
+	if records[`CORP\svc_app|password`].Secret != "Service#Pass1" {
+		t.Fatalf("service password missing: %v", keys(records))
+	}
+	auto := records[`srv01\autologon|password`]
+	if auto.Scope != ScopeLocal || auto.Secret != "Auto#Pass1" {
+		t.Fatalf("bare autologon user must stay local: %v", keys(records))
+	}
+
+	nxc := writeFile(t, "lsa.log", strings.Join([]string{
+		`SMB         192.0.2.20      445    SRV01            [*] Windows Server 2019 (name:SRV01) (domain:corp.example)`,
+		`SMB         192.0.2.20      445    SRV01            [+] corp.example\operator:Operator#1 (Pwn3d!)`,
+		`SMB         192.0.2.20      445    SRV01            [*] Dumping LSA secrets`,
+		`SMB         192.0.2.20      445    SRV01            CORP\SRV01$:aad3b435b51404eeaad3b435b51404ee:` + h("e", 32) + `:::`,
+		`SMB         192.0.2.20      445    SRV01            autologon:Auto#Pass1`,
+		`SMB         192.0.2.20      445    SRV01            dpapi_machinekey:` + h("f", 40),
+		`SMB         192.0.2.20      445    SRV01            [+] Dumped 3 LSA secrets to /tmp/x.secrets`,
+	}, "\n")+"\n")
+	result = ParseFile(nxc, time.Now())
+	records = recordsByIdentity(result.Records)
+	if result.Read != 2 || records[`SRV01\autologon|password`].Scope != ScopeLocal || records[`CORP\SRV01$|nt-hash`].Secret == "" {
+		t.Fatalf("NetExec LSA: read %d, %v", result.Read, keys(records))
+	}
+	for _, record := range result.Records {
+		if strings.Contains(record.Secret, "Operator#1") {
+			t.Fatal("the operator's own login line was imported")
+		}
+	}
+
+	empty := ParseFile(writeFile(t, "dc.ntds.cleartext", ""), time.Now())
+	if empty.Error != "" || empty.Format != "empty" {
+		t.Fatalf("empty file = %+v", empty)
+	}
+}

@@ -64,6 +64,13 @@ func ParseFile(path string, now time.Time) Import {
 	}
 	source := Source{Input: path, Location: path, Modified: info.ModTime().UTC(), Imported: now.UTC()}
 	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		// secretsdump writes empty .cleartext/.kerberos files when there is
+		// nothing of that kind; that is not an error.
+		result.Format = "empty"
+		result.Notes = append(result.Notes, "file is empty")
+		return result
+	}
 	switch {
 	case bytes.HasPrefix(trimmed, []byte("{")):
 		parseSnablr(&result, trimmed, source)
@@ -353,8 +360,8 @@ var (
 	dumpHash    = regexp.MustCompile(`^(.+?):(\d+):([0-9a-fA-F]{32}):([0-9a-fA-F]{32}):::`)
 	dumpKey     = regexp.MustCompile(`^(.+?):(aes256-cts-hmac-sha1-96|aes128-cts-hmac-sha1-96):([0-9a-fA-F]+)\s*$`)
 	dumpClear   = regexp.MustCompile(`^(.+?):CLEARTEXT:(.*)$`)
-	dumpMachine = regexp.MustCompile(`^(.+\$):[0-9a-fA-F]{32}:([0-9a-fA-F]{32})\s*$`)
-	dumpLSAPair = regexp.MustCompile(`^([^:\s]+[\\@][^:\s]+):(.*)$`)
+	dumpMachine = regexp.MustCompile(`^(.+\$):[0-9a-fA-F]{32}:([0-9a-fA-F]{32})(?::::)?\s*$`)
+	dumpLSAPair = regexp.MustCompile(`^([^:\s]+):(.+)$`)
 	history     = regexp.MustCompile(`(?i)_history\d+$`)
 )
 
@@ -370,7 +377,7 @@ func parseSecretsdump(result *Import, data []byte, source Source, name string) {
 		section = sectionLSA
 	}
 	fileHost := ""
-	if section == sectionSAM {
+	if section == sectionSAM || section == sectionLSA {
 		fileHost = strings.TrimSuffix(name, filepath.Ext(name))
 	}
 	source.Tool = "secretsdump"
@@ -406,7 +413,7 @@ func parseSecretsdump(result *Import, data []byte, source Source, name string) {
 		}
 		src := source
 		src.Location = source.Input
-		if host != "" && section == sectionSAM {
+		if host != "" && (section == sectionSAM || section == sectionLSA) {
 			src.Location = source.Input + " (" + host + ")"
 		}
 		if match := dumpHash.FindStringSubmatch(text); match != nil {
@@ -446,7 +453,9 @@ func parseSecretsdump(result *Import, data []byte, source Source, name string) {
 			continue
 		}
 		if section == sectionLSA {
-			if strings.Contains(text, "$DCC2$") || strings.Contains(strings.ToLower(text), "plain_password_hex") || strings.HasPrefix(lsaSecret, "NL$KM") || strings.HasPrefix(lsaSecret, "DPAPI") {
+			lowerText := strings.ToLower(text)
+			if strings.Contains(text, "$DCC2$") || strings.Contains(lowerText, ":plain_password_hex:") || strings.Contains(lowerText, ":des-cbc-md5:") ||
+				strings.HasPrefix(lowerText, "dpapi_") || strings.HasPrefix(text, "NL$KM") || strings.HasPrefix(lsaSecret, "NL$KM") || strings.HasPrefix(lsaSecret, "DPAPI") {
 				result.Skipped++
 				continue
 			}
@@ -455,13 +464,22 @@ func parseSecretsdump(result *Import, data []byte, source Source, name string) {
 				result.Read++
 				continue
 			}
-			if strings.HasPrefix(lsaSecret, "_SC_") || strings.EqualFold(lsaSecret, "DefaultPassword") {
-				if match := dumpLSAPair.FindStringSubmatch(text); match != nil {
-					src.Location = source.Input + " (LSA " + lsaSecret + ")"
-					result.Records = append(result.Records, Record{Kind: KindPassword, User: match[1], Secret: match[2], Scope: ScopeDomain, Sources: []Source{src}})
-					result.Read++
-					continue
+			// A stored service or autologon password: DOMAIN\user:password
+			// (or user@domain). Output files carry no "[*] _SC_..." line, so
+			// the pair alone decides. A bare user name has no domain to
+			// match: it is kept as a local account of the host, never tried
+			// against the domain.
+			if match := dumpLSAPair.FindStringSubmatch(text); match != nil {
+				if lsaSecret != "" {
+					src.Location += " (LSA " + lsaSecret + ")"
 				}
+				record := Record{Kind: KindPassword, User: match[1], Secret: match[2], Scope: ScopeDomain, Sources: []Source{src}}
+				if _, domain := SplitIdentity(match[1]); domain == "" {
+					record.Scope, record.Host = ScopeLocal, host
+				}
+				result.Records = append(result.Records, record)
+				result.Read++
+				continue
 			}
 		}
 		if strings.Contains(text, "$DCC2$") {

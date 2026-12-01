@@ -68,8 +68,8 @@ func (CredentialCorrelation) MissingInputs(runtime *modules.Runtime) []modules.I
 	}
 	return []modules.InputField{{
 		Key:     credentialSourcesOption,
-		Prompt:  "Files to import, comma separated (Snablr `find --credentials` export, secretsdump/NetExec dump, hashcat potfile, manual list); - to reuse what was imported before",
-		Example: "/loot/snablr-creds.json,/loot/dc01.ntds,~/.local/share/hashcat/hashcat.potfile",
+		Prompt:  "Files, folders or globs to import, comma separated (Snablr `find --credentials` export, secretsdump/NetExec dump, hashcat potfile, manual list); a folder imports every file in it; - to reuse what was imported before",
+		Example: "/loot/dumps,/loot/snablr-creds.json,~/.local/share/hashcat/hashcat.potfile",
 		Default: noNewSources,
 	}}
 }
@@ -78,16 +78,8 @@ func (CredentialCorrelation) ValidateInput(key, value string) error {
 	if key != credentialSourcesOption || strings.TrimSpace(value) == noNewSources {
 		return nil
 	}
-	for _, path := range splitSources(value) {
-		info, err := os.Stat(path)
-		if err != nil {
-			return fmt.Errorf("%s: %w", path, err)
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("%s is not a regular file", path)
-		}
-	}
-	return nil
+	_, err := expandSources(value)
+	return err
 }
 
 func (CredentialCorrelation) DetailLines(runtime *modules.Runtime) []string {
@@ -133,7 +125,11 @@ func (m CredentialCorrelation) Run(ctx context.Context, runtime *modules.Runtime
 	var imports []credentials.Import
 	var cracked []credentials.Import
 	if strings.TrimSpace(value) != noNewSources {
-		for _, path := range splitSources(value) {
+		paths, err := expandSources(value)
+		if err != nil {
+			return err
+		}
+		for _, path := range paths {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -191,6 +187,62 @@ func (m CredentialCorrelation) Run(ctx context.Context, runtime *modules.Runtime
 	// Written after the console summary: the runner writes the console output
 	// to the same path, and the analyzer reads the structured artifact.
 	return credentials.WriteJSON(output, artifact)
+}
+
+// expandSources turns SOURCES into files: a folder stands for the regular
+// files directly inside it (hidden files left out), a glob for its matches.
+func expandSources(value string) ([]string, error) {
+	var files []string
+	seen := map[string]bool{}
+	add := func(path string) {
+		if !seen[path] {
+			seen[path] = true
+			files = append(files, path)
+		}
+	}
+	for _, entry := range splitSources(value) {
+		matches := []string{entry}
+		if strings.ContainsAny(entry, "*?[") {
+			globbed, err := filepath.Glob(entry)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", entry, err)
+			}
+			if len(globbed) == 0 {
+				return nil, fmt.Errorf("%s matches no file", entry)
+			}
+			matches = globbed
+		}
+		for _, path := range matches {
+			info, err := os.Stat(path)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", path, err)
+			}
+			switch {
+			case info.IsDir():
+				entries, err := os.ReadDir(path)
+				if err != nil {
+					return nil, err
+				}
+				for _, item := range entries {
+					child := filepath.Join(path, item.Name())
+					if strings.HasPrefix(item.Name(), ".") {
+						continue
+					}
+					if childInfo, err := os.Stat(child); err == nil && childInfo.Mode().IsRegular() {
+						add(child)
+					}
+				}
+			case info.Mode().IsRegular():
+				add(path)
+			default:
+				return nil, fmt.Errorf("%s is not a regular file or folder", path)
+			}
+		}
+	}
+	if len(files) == 0 {
+		return nil, errors.New("SOURCES names no file to import")
+	}
+	return files, nil
 }
 
 func splitSources(value string) []string {

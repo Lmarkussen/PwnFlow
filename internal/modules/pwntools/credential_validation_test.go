@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -290,5 +292,27 @@ func TestValidationNeedsAnExplicitYes(t *testing.T) {
 	runtime.ModuleOptions[credentialValidationID][optionConfirm] = "yes"
 	if fields := module.MissingInputs(runtime); len(fields) != 0 {
 		t.Fatalf("confirmed run still asks: %+v", fields)
+	}
+}
+
+func TestCorrelationSourcesAcceptFoldersAndGlobs(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a.secrets", "b.sam", ".hidden"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	files, err := expandSources(dir + "," + filepath.Join(dir, "*.sam"))
+	if err != nil || len(files) != 2 {
+		t.Fatalf("files %v, err %v", files, err)
+	}
+	if _, err := expandSources(filepath.Join(dir, "*.ntds")); err == nil {
+		t.Fatal("a glob without matches was accepted")
+	}
+	if err := (CredentialCorrelation{}).ValidateInput(credentialSourcesOption, filepath.Join(dir, "missing")); err == nil {
+		t.Fatal("a missing file was accepted")
 	}
 }
